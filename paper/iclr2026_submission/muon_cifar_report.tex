@@ -1,0 +1,218 @@
+\documentclass{article}
+
+\usepackage{iclr2026_conference,times}
+\input{math_commands.tex}
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{microtype}
+\usepackage{placeins}
+
+\iclrfinalcopy
+
+\title{Muon on CIFAR-10: A Controlled Comparison and a Newton--Schulz Step Ablation}
+
+\author{Kaihao Ji \quad Zhisheng Yu \quad Dongxu Liu \\
+School of Artificial Intelligence, Jilin University \\
+Changchun, China}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Muon has recently attracted attention as an alternative to AdamW for large-scale training. Its update is obtained by approximately orthogonalizing a momentum matrix with a Newton--Schulz iteration. We present a controlled CIFAR-10 study with a CIFAR ResNet-18 in which Muon is compared with both SGD with momentum and AdamW under the same data, model, and 100-epoch budget. We tune learning rates for all three methods, run three seeds, and report both epoch-wise and wall-clock behavior. Muon reaches 94.55\% best test accuracy, 0.62 points above AdamW but 0.32 and 0.55 points below two SGD configurations. Because an epoch takes 2.4--2.9 times longer, Muon has no wall-clock advantage despite making faster progress per epoch. An ablation over Newton--Schulz steps shows a non-monotonic accuracy trend: three steps reach 94.79\% final accuracy, compared with 93.92\% at one step and 94.49\% at five, even though the five-step update is closer to orthonormal. However, fewer steps also reduce the effective update RMS under the fixed scaling, so the ablation changes both direction quality and step size. Our results argue that Muon's benefit on this benchmark is optimizer- and budget-dependent, and that claims should be based on tuned baselines and wall-clock measurements.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+Optimizer choice remains one of the most consequential decisions in deep learning. SGD with momentum has long been a strong baseline for convolutional networks, while AdamW is the default choice for transformers and many large-scale systems. The two optimizers induce different update geometries: SGD applies a shared step size to the momentum direction, whereas AdamW rescales each coordinate using estimates of gradient magnitude. Recent work on Muon proposes another geometry. Instead of a coordinate-wise or scalar rescaling, Muon treats a weight matrix's momentum as a matrix and approximately orthogonalizes it. For a matrix with singular value decomposition $U\Sigma V^\top$, the resulting direction is close to $UV^\top$: all singular values are replaced by one, which is the steepest-descent direction under the spectral norm. The approach has a long numerical lineage through polar decomposition and Newton--Schulz iteration \citep{bjorck1971iterative}, and has recently been popularized for neural-network optimization \citep{jordan2024muon,bernstein2025deriving}.
+
+The empirical case for Muon has grown quickly. In language-model pretraining, \citet{liu2025muon} report favorable scaling at the 3B-parameter scale and introduce a root-mean-square (RMS) matching rule that lets Muon reuse AdamW learning rates. These results are encouraging, but most evidence comes from language models with large token budgets. It is less clear whether the same update geometry helps a small convolutional network on a standard vision benchmark, and whether gains in epochs survive when the extra cost of orthogonalization is charged to the optimizer.
+
+This distinction matters for two reasons. First, epoch counts ignore the cost of each update. Newton--Schulz iteration requires several matrix multiplications per parameter tensor, so Muon can be slower per step even when it is more sample-efficient. A fair comparison should report wall-clock time in addition to the number of epochs. Second, the number of Newton--Schulz steps is usually treated as a minor implementation detail, often fixed to five. Varying it changes not only how close the update is to orthogonal but also, under a fixed learning rate and RMS scaling, the magnitude of the actual parameter step. Accuracy alone cannot reveal which effect is responsible.
+
+We therefore conduct a controlled study on CIFAR-10 \citep{krizhevsky2009learning} with a CIFAR ResNet-18 \citep{he2016deep}. All methods use the same data, augmentation, batch size, learning-rate schedule, weight decay, and 100-epoch budget. We tune learning rates for SGD, AdamW, and Muon, and run three seeds for the main comparison. Our contributions are:
+\begin{itemize}
+    \item A three-seed comparison of Muon against tuned SGD with momentum and AdamW, reporting both best and final test accuracy, test loss, epoch counts, and observed wall-clock time.
+    \item A wall-clock analysis showing that Muon's clear early epoch advantage does not become a compute advantage on this benchmark.
+    \item A Newton--Schulz step ablation (one, two, three, and five steps) that measures final accuracy, orthogonality residual, and update RMS, and identifies an update-scale confound in the usual fixed-learning-rate comparison.
+\end{itemize}
+
+Our headline result is deliberately qualified. With a fixed 100-epoch budget, Muon is more epoch-efficient than AdamW and improves on it by 0.62 percentage points, but it does not beat two tuned SGD baselines (0.32 and 0.55 points below them) and is 2.4--2.9 times slower per epoch. The best step count in our ablation is three rather than five, but the difference is small and the comparison is confounded by update RMS. We do not claim that Muon is generally inferior, nor that three steps are generally better. We use the small-scale setting to isolate effects that are often mixed together in large-scale reports.
+
+\section{Optimizers and Newton--Schulz Orthogonalization}
+\label{sec:method}
+
+\subsection{SGD and AdamW}
+Let $g_t$ be the mini-batch gradient of the loss with respect to a parameter block at step $t$. SGD with momentum maintains a velocity $v_t = \mu v_{t-1} + g_t$ and applies $-\eta v_t$ with a shared learning rate $\eta$ \citep{polyak1964some,sutskever2013importance}. Our SGD runs use momentum $0.9$ without Nesterov acceleration, and use PyTorch's L2 weight decay. AdamW instead maintains exponential estimates of the first and second moments and applies a coordinate-wise normalized step, with weight decay decoupled from the gradient \citep{kingma2015adam,loshchilov2019decoupled}. We use $\beta_1=0.9$, $\beta_2=0.999$, $\epsilon=10^{-8}$, and the same weight-decay coefficient as in the Muon runs. Both optimizers are tuned over learning rate before the main runs, because comparisons against a weakly tuned baseline are difficult to interpret.
+
+\subsection{The Muon update}
+Muon acts on the matrix structure of a parameter block. For a weight matrix $G_t$ (a convolution weight is reshaped to a matrix), the reference implementation uses an exponential momentum buffer
+\begin{equation}
+    B_t = \mu B_{t-1} + (1-\mu) G_t,
+\end{equation}
+and a Nesterov-style direction
+\begin{equation}
+    U_t = (1-\mu) G_t + \mu B_t ,
+\end{equation}
+with $\mu=0.95$ \citep{jordan2024muon}. The direction $U_t$ is then approximated by its polar factor using the quintic Newton--Schulz map
+\begin{equation}
+    X_{k+1} = a X_k + \bigl(b X_k X_k^\top + c (X_k X_k^\top)^2\bigr) X_k ,
+    \label{eq:ns}
+\end{equation}
+with $a=3.4445$, $b=-4.7750$, $c=2.0315$, and $X_0 = U_t / \|U_t\|_F$. To keep the Gram matrix on the shorter side, the matrix is transposed when it has more rows than columns and transposed back afterwards. The iteration is run in \texttt{bfloat16}. The coefficients and this transposition convention follow the public Muon implementation and the derivation in \citet{bernstein2025deriving}. Notice that \eqref{eq:ns} is a polynomial approximation, not an exact polar iteration; even with five steps the residual defined below is not zero. We therefore use the residual only to compare step counts, not as an absolute measure of convergence.
+
+The orthogonalized matrix is rescaled before it is applied. We use the RMS-matching rule of \citet{liu2025muon},
+\begin{equation}
+    \widetilde X = 0.2\sqrt{\max(m,n)}\,X_K ,
+    \label{eq:rms}
+\end{equation}
+for an $m\times n$ matrix, which makes an exactly orthonormal update have entry-wise RMS approximately $0.2$ and allows the same learning rate as AdamW. The parameter update is
+\begin{equation}
+    \theta_t = (1-\eta\lambda)\,\theta_{t-1} - \eta\,\widetilde X_t ,
+    \label{eq:muon-update}
+\end{equation}
+where the first term is decoupled weight decay. Following common practice \citep{jordan2024muon,liu2025muon}, Muon updates convolution and hidden linear weights, while biases, batch-normalization parameters, and the final classifier are updated by an auxiliary AdamW with the same base learning rate. In our model, 11,159,232 of the 11,173,962 trainable parameters are assigned to Muon and 14,730 to the auxiliary AdamW.
+
+\subsection{Diagnostics}
+For a matrix $X$, we monitor the relative orthogonality residual
+\begin{equation}
+    r(X) = \frac{\|X^\top X - I\|_F}{\|I\|_F}
+    \quad\text{or}\quad
+    r(X) = \frac{\|X X^\top - I\|_F}{\|I\|_F},
+    \label{eq:residual}
+\end{equation}
+using the Gram matrix on the shorter side. We also record the entry-wise RMS, $\mathrm{RMS}(X)=\sqrt{\mathrm{mean}(X^2)}$, of the scaled update \eqref{eq:rms}. Both diagnostics are averaged over Muon parameter tensors after the last optimizer step of an epoch. They are optimization diagnostics rather than objectives, and the residual is not expected to reach zero for the finite polynomial iteration.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Data and model.} CIFAR-10 contains 50,000 training and 10,000 test images of size $32\times32$ in ten classes \citep{krizhevsky2009learning}. We use the CIFAR-specific ResNet-18 of \citet{he2016deep}: a $3\times3$ stride-1 stem with no max-pooling, four residual stages with $[2,2,2,2]$ basic blocks, batch normalization \citep{ioffe2015batch}, and a final linear classifier. The model has 11.17M trainable parameters. Training uses batch size 128, random horizontal flips, random $32\times32$ crops after four-pixel padding, and per-channel CIFAR normalization. We do not use label smoothing, mixup, or cutmix. Each run lasts 100 epochs (390 steps per epoch), with five epochs of linear warmup \citep{goyal2017accurate} and cosine decay to zero \citep{loshchilov2017sgdr}. The weight-decay coefficient is $5\times10^{-4}$ for all methods: SGD applies it as L2 regularization, while AdamW and Muon use decoupled weight decay.
+
+\paragraph{Hyperparameter selection.} We sweep three learning rates for each optimizer for 15 epochs with seed 0, one warmup epoch, and the same schedule otherwise; the resulting test accuracies are in Table~\ref{tab:sweep}. The grid is broad enough to locate a reasonable region but narrow enough to keep the study small. The sweep favored $\eta=0.1$ for SGD by 0.30 points over $0.05$. Because this difference is small, because the sweep used a single seed and a shorter schedule, and because no separate validation split was held out, we trained both SGD learning rates for the full 100 epochs and treat the one with the more favorable final accuracy as the tuned SGD baseline. For AdamW and Muon we used the sweep-selected rates. The main runs use three seeds (0, 1, and 2); all runs from the sweep and main grid completed successfully.
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc c@{}}
+\toprule
+ & \multicolumn{3}{c}{15-epoch test accuracy at candidate LR (\%)} & 100-epoch \\
+\cmidrule(lr){2-4}
+Optimizer & Low LR & Mid LR & High LR & LR(s) \\
+\midrule
+SGD & 0.05: 91.08 & 0.1: \textbf{91.38} & 0.2: 89.89 & 0.05, 0.1 \\
+AdamW & $3{\times}10^{-4}$: 90.61 & $10^{-3}$: \textbf{90.83} & $3{\times}10^{-3}$: 90.68 & $10^{-3}$ \\
+Muon & $3{\times}10^{-4}$: 92.28 & $10^{-3}$: 93.27 & $3{\times}10^{-3}$: \textbf{93.44} & $3{\times}10^{-3}$ \\
+\bottomrule
+\end{tabular}
+\caption{Learning-rate sweep (15 epochs, seed 0, one warmup epoch). Bold marks the best sweep accuracy in each row. For SGD we retained both 0.05 and 0.1 for the 100-epoch comparison, as explained in the text. Muon uses five Newton--Schulz steps throughout this table.}
+\label{tab:sweep}
+\end{table}
+
+\paragraph{Newton--Schulz ablation.} To isolate the effect of the iteration count, we vary the number of Newton--Schulz steps over $\{1,2,3,5\}$ while keeping the Muon learning rate, momentum, weight decay, model, schedule, and seed set fixed. The ablation uses $\eta=3\times10^{-3}$ (the sweep-selected value) and 100 epochs with three seeds. The five-step points are the same runs as the main Muon results. Because the learning rate was selected for five steps, the ablation does not claim to give every step count its own optimal learning rate; we return to this issue in Section~\ref{sec:ablation}.
+
+\paragraph{Metrics and timing.} After each epoch we evaluate the model on the 10,000 test images. We report the best test accuracy over the 100 epochs, the final test accuracy, and the final test cross-entropy. Selecting the best epoch on the test set makes the best accuracy optimistic, so we treat the final accuracy as the primary comparison and report the best value only as a diagnostic. All accuracies are percentages, and $\pm$ denotes the sample standard deviation over three seeds. Per-epoch time includes training and test evaluation; total time is the sum over 100 epochs. It was measured on a single NVIDIA RTX 4090 per run, with up to eight runs executing in parallel on the available GPUs. The wall-clock numbers therefore include possible shared-machine contention; we use them as observed system measurements and do not convert them to FLOPs.
+
+\section{Main Results}
+\label{sec:results}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/main_curves.pdf}
+\caption{Main comparison. (a) Test accuracy as a function of epoch. (b) The same runs as a function of observed wall-clock time. Curves are the mean of three seeds; shaded bands are $\pm1$ sample standard deviation. In (b) each curve stops at the end of its 100-epoch budget, which occurs at very different times for different methods. Muon makes the fastest progress per epoch early in training, but its curve is shifted far to the right.}
+\label{fig:main}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Method & LR & Best (\%) & Final (\%) & Final loss & s/epoch & Total (min) \\
+\midrule
+SGD & 0.05 & $94.88\pm0.10$ & $94.82\pm0.09$ & 0.201 & 7.4 & 12.3 \\
+SGD & 0.1  & $\mathbf{95.10}\pm0.14$ & $\mathbf{95.07}\pm0.15$ & 0.188 & 9.1 & 15.1 \\
+AdamW & $10^{-3}$ & $93.93\pm0.16$ & $93.86\pm0.19$ & 0.429 & 7.5 & 12.6 \\
+Muon (5 steps) & $3\times10^{-3}$ & $94.55\pm0.14$ & $94.49\pm0.14$ & 0.435 & 21.4 & 35.6 \\
+\bottomrule
+\end{tabular}
+\caption{Main comparison after 100 epochs. Best and final are test accuracy (\%) averaged over three seeds, with sample standard deviation. Final loss is the mean test cross-entropy at the final epoch. Times are means over seeds and include training and evaluation. Best is selected on the test set over 100 evaluations and is therefore optimistic; final accuracy is the primary metric.}
+\label{tab:main}
+\end{table}
+
+Table~\ref{tab:main} and Figure~\ref{fig:main} summarize the main comparison. The ordering is consistent across the three seeds: every SGD run finishes above every Muon run, and every Muon run finishes above every AdamW run. Muon attains 94.55\% best accuracy and 94.49\% final accuracy. This is 0.62 points above AdamW's 93.93\% best accuracy, but 0.32 points below SGD with $\eta=0.05$ and 0.55 points below SGD with $\eta=0.1$. The paired seed-wise differences are roughly the same as the differences in means, so the conclusion is not driven by one unlucky seed. With three seeds, however, these are descriptive comparisons rather than tests of statistical significance.
+
+Muon's behavior during training is visibly different from its final result. It reaches 90\% test accuracy after only 9--10 epochs, compared with 18--21 epochs for AdamW, 44--46 for SGD at 0.05, and 52--58 for SGD at 0.1. It reaches 93\% after 28--35 epochs, whereas AdamW reaches that level at epoch 57, SGD at 0.05 in epochs 71--73, and SGD at 0.1 in epochs 76--78. Muon is therefore the most epoch-efficient method over most of training. This early advantage is large enough that it should not be dismissed as noise. It simply does not persist: both SGD runs overtake Muon late in training and finish higher.
+
+The wall-clock view reverses the practical interpretation. A Muon epoch takes 21.4 seconds on average, compared with 7.4--9.1 seconds for the other methods, so its 100-epoch run takes 35.6 minutes rather than 12.3--15.1 minutes. Muon's per-epoch overhead is 2.4--2.9 times that of the baselines, which is far larger than the differences in their per-epoch times. As a result, the time needed to reach 90\% accuracy is about 3.3 minutes for Muon, 2.5 minutes for AdamW, 5.5 minutes for SGD at 0.05, and 8.2 minutes for SGD at 0.1. At the 93\% level Muon is essentially tied with SGD at 0.1 and slower than AdamW and SGD at 0.05. By the end of the fixed budget, both SGD runs have already passed Muon's final accuracy; the right panel of Figure~\ref{fig:main} shows this directly, with the Muon curve extending far to the right at a height below the SGD curves. The early epoch-efficiency of Muon is real, but it is not a wall-clock-efficiency result on this benchmark.
+
+All methods fit the training set almost perfectly: the mean final training accuracy is above 99.97\% for every configuration. The test behavior nevertheless differs substantially. Final test loss is 0.201 for SGD at 0.05 and 0.188 for SGD at 0.1, but 0.429 for AdamW and 0.435 for Muon. Thus, at a similar test accuracy, the adaptive and orthogonalized methods produce more confidently wrong predictions than SGD. We do not study calibration or label-noise robustness here, so we draw only the limited conclusion that final accuracy hides a large difference in predictive confidence. This difference may be relevant to practitioners even when accuracy differences are small.
+
+\FloatBarrier
+\section{Newton--Schulz Step Ablation}
+\label{sec:ablation}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/ns_ablation.pdf}
+\caption{Newton--Schulz step ablation at fixed learning rate $3\times10^{-3}$, 100 epochs, three seeds. (a) Final-epoch test accuracy. (b) Final-epoch relative orthogonality residual $r$ (lower means closer to an orthonormal matrix). (c) Final-epoch entry-wise RMS of the scaled Muon update. Bars show $\pm1$ sample standard deviation. The five-step points reuse the main Muon runs. More steps reduce the residual, but accuracy peaks at three steps; update RMS increases with step count at a fixed learning rate.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}ccccc c@{}}
+\toprule
+NS steps & Best (\%) & Final (\%) & Residual $r$ & RMS & s/epoch \\
+\midrule
+1 & $93.99\pm0.06$ & $93.92\pm0.06$ & 0.9455 & 0.0505 & 17.8 \\
+2 & $94.37\pm0.04$ & $94.33\pm0.08$ & 0.8074 & 0.1028 & 18.7 \\
+3 & $\mathbf{94.86}\pm0.19$ & $\mathbf{94.79}\pm0.23$ & 0.5934 & 0.1491 & 19.4 \\
+5 & $94.55\pm0.14$ & $94.49\pm0.14$ & 0.3657 & 0.1810 & 21.4 \\
+\bottomrule
+\end{tabular}
+\caption{Newton--Schulz step ablation. Best and final test accuracy are mean $\pm$ sample standard deviation over three seeds. Residual $r$ and update RMS are final-epoch diagnostics averaged over parameter tensors, then averaged over seeds. Lower $r$ means closer to orthonormality. Five-step runs are reused from the main experiment.}
+\label{tab:ablation}
+\end{table}
+
+The ablation in Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} is best described as a trade-off between accuracy and orthogonality that is not monotone. With one step, final accuracy is 93.92\%. It rises to 94.33\% with two steps and 94.79\% with three, then falls to 94.49\% with five. The best-epoch accuracies follow the same ordering: 93.99\%, 94.37\%, 94.86\%, and 94.55\%. The three-step configuration is therefore the best point estimate at this fixed learning rate. Its advantage over five steps is 0.30 points in final accuracy (0.31 in best accuracy), with a paired seed-wise difference of $0.30\pm0.36$ points. With three seeds this difference is much smaller than the uncertainty: it is suggestive, not established.
+
+The diagnostics explain why the accuracy ordering cannot be read as a simple statement about orthogonalization quality. As the number of steps increases, the final-epoch residual decreases monotonically: 0.9455 at one step, 0.8074 at two, 0.5934 at three, and 0.3657 at five. Five steps therefore produce the most orthonormal update, yet three steps produce the highest accuracy. If the only relevant variable were closeness to the polar factor, five steps should be at least as good as three. One possible explanation is that the quintic coefficients were selected for a five-step iteration and that the map's finite-step behavior need not be optimal along a one-dimensional count. Another is that orthogonality residual measures deviation from orthonormality but not whether the resulting direction is aligned with a useful descent direction for the loss; small singular values of the momentum matrix can matter. We do not have evidence to separate these explanations.
+
+There is a more direct confound. Under the fixed scaling \eqref{eq:rms} and fixed learning rate, the update RMS rises with step count: 0.0505, 0.1028, 0.1491, and 0.1810 for one, two, three, and five steps. The increase is expected: if $X$ is farther from orthonormal, the same aspect-ratio scaling produces a smaller entry-wise update. Fewer Newton--Schulz steps therefore also mean a smaller effective step size at the same nominal learning rate. The three-step configuration could be better because its direction is better, because its smaller RMS happens to be a better effective learning rate, or because of a combination of both. Our learning rate sweep used five steps, so we cannot rule out the latter. A cleaner ablation would sweep the learning rate separately for each step count, or normalize the update to a fixed RMS after the iteration before comparing methods. We did not do either, and we therefore report the step-count trend as an empirical observation under one fixed protocol rather than as a causal effect of orthogonalization depth.
+
+The computational cost of additional steps is measurable but smaller than the gap between Muon and the baselines. Mean epoch time is 17.8, 18.7, 19.4, and 21.4 seconds for one, two, three, and five steps. Moving from one to three steps therefore adds about 9\% per-epoch time and gives the largest accuracy improvement, whereas moving from three to five adds another 10\% and lowers accuracy at the same learning rate. These times were measured alongside the main runs and inherit the timing caveat of Section~\ref{sec:setup}. Even the largest ablation difference, however, is much smaller than the 2.4--2.9 factor separating Muon from the baselines.
+
+\section{Limitations}
+\label{sec:limitations}
+
+Our conclusions are limited in several ways. First, we study one dataset, one architecture, and one 100-epoch budget. CIFAR-10 ResNet-18 is a standard but small-scale testbed, and an optimizer that fails to improve on it need not fail at larger scale. The language-model results cited in the introduction are not directly comparable; they use much larger models, longer schedules, and different weight matrices. Our title and conclusions are deliberately scoped to the setting we measured.
+
+Second, the hyperparameter search is narrow. We sweep only learning rate, only for 15 epochs and seed 0, and fix weight decay, momentum, the auxiliary AdamW learning rate, and the RMS-matching coefficient. For Muon, we did not tune momentum, weight decay, the auxiliary optimizer's learning rate separately, or the Newton--Schulz step count jointly with the learning rate. Muon might perform better with a different combination. The same is true of AdamW and SGD, although we did evaluate both SGD learning rates at the full budget. We therefore interpret our results as a statement about this protocol, not as an upper bound on any optimizer.
+
+Third, we do not hold out a validation set. The official test split is used both for learning-rate selection via the sweep and for choosing the best epoch in Table~\ref{tab:main}. This is common in small benchmark studies but can bias both the sweep and the best-accuracy numbers upward. The final-accuracy comparison is less directly affected by best-epoch selection, but the learning rates themselves were selected on test data. A validation split or nested selection would give a cleaner estimate, at the cost of fewer training examples.
+
+Fourth, we run three seeds and report sample standard deviations. The seed-to-seed variation is small on this benchmark, but three seeds are not enough to establish small differences such as the 0.30-point gap between three and five Newton--Schulz steps. The per-epoch timing was also collected while multiple runs shared the machine, so the absolute minutes are not portable to another system. The relative gap between Muon and the baselines is large enough that it is unlikely to be an artifact of contention, but we have not measured it with isolated runs.
+
+Fifth, the Newton--Schulz ablation changes the update RMS along with the number of steps and uses a learning rate chosen for five steps. It therefore cannot isolate the causal effect of orthogonality alone. Finally, we report test loss but do not analyze calibration, and we do not study other data augmentations, architectures, or optimizers.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We compared Muon with tuned SGD with momentum and AdamW on CIFAR-10 using a CIFAR ResNet-18 and a fixed 100-epoch budget. Muon is the most epoch-efficient method early in training and improves on AdamW by 0.62 percentage points in best test accuracy. It does not, however, beat two tuned SGD baselines, which finish 0.32 and 0.55 points higher, and its per-epoch cost is 2.4--2.9 times larger. In wall-clock terms, Muon is not the best choice in this setting. Its early progress is genuine but insufficient to compensate for its cost at the end of the budget.
+
+The Newton--Schulz ablation adds a cautionary note. More iterations make the update closer to orthonormal, but accuracy peaks at three steps rather than five, and the accuracy peak is small and confounded by a step-count-dependent update RMS. A fair ablation needs either per-step learning-rate tuning or explicit RMS normalization. More generally, claims about a new optimizer should include tuned strong baselines, both epoch and wall-clock reporting, and a control for any quantity that changes with the hyperparameter being ablated. The main practical lesson from this study is not that Muon fails, but that its benefit is conditional on the setting, and that the cost of the orthogonalization must be counted.
+
+\bibliography{references}
+\bibliographystyle{iclr2026_conference}
+
+\end{document}
