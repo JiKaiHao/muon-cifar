@@ -14,3 +14,23 @@ runs/*
 !runs/sgd_lr01/
 runs/**/*.pt
 runs/_launcher/
+
+# LaTeX build artefacts
+*.aux
+*.log
+*.blg
+*.out
+*.bbl
+*.bcf
+*.run.xml
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.toc
+*.lof
+*.lot
+
+# Generated previews and the compiled template sample.  The report PDF and
+# the PDF figures used by the report are kept as deliverables.
+paper/iclr2026_submission/figures/*.png
+paper/iclr2026_submission/iclr2026_conference.pdf
