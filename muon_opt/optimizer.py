@@ -11,6 +11,7 @@ import torch
 from torch.optim import Optimizer
 
 from .newton_schulz import orthogonality_residual, scale_orthogonal_update, zeropower_via_newtonschulz5
+from .directions import direction, unit
 
 
 def split_muon_params(model: torch.nn.Module) -> tuple[list[torch.nn.Parameter], list[torch.nn.Parameter]]:
@@ -83,20 +84,15 @@ class MuonWithAuxAdam(Optimizer):
                 group.setdefault("eps", 1e-8)
                 group.setdefault("weight_decay", 0.0)
         super().__init__(param_groups, defaults={})
-        self._residual_sum = 0.0
-        self._residual_count = 0
-        self._rms_sum = 0.0
-        self._rms_count = 0
+        self._steps = 0
+        self._stats = None
+        self._count = 0
 
-    def pop_metrics(self) -> dict[str, float]:
-        """Mean orthogonality residual and update RMS since the previous call."""
-        residual = self._residual_sum / self._residual_count if self._residual_count else float("nan")
-        rms = self._rms_sum / self._rms_count if self._rms_count else float("nan")
-        self._residual_sum = 0.0
-        self._residual_count = 0
-        self._rms_sum = 0.0
-        self._rms_count = 0
-        return {"ortho_residual": residual, "update_rms": rms}
+    def pop_metrics(self):
+        values = [None] * 4 if not self._count else (self._stats / self._count).tolist()
+        self._stats = None
+        self._count = 0
+        return dict(zip(("ortho_residual", "update_rms", "mix_mean", "direction_cos"), values))
 
     @torch.no_grad()
     def step(self, closure=None):
@@ -105,6 +101,7 @@ class MuonWithAuxAdam(Optimizer):
             with torch.enable_grad():
                 loss = closure()
 
+        self._steps += 1
         for group in self.param_groups:
             if group["use_muon"]:
                 self._step_muon(group)
@@ -128,13 +125,22 @@ class MuonWithAuxAdam(Optimizer):
             # Nesterov lookahead on the updated buffer: (1-beta) g + beta m.
             update = torch.lerp(grad, buf, beta) if group["nesterov"] else buf
             matrix, original_shape = _as_matrix(update)
-            ortho = zeropower_via_newtonschulz5(matrix, steps=group["ns_steps"])
-            residual = orthogonality_residual(ortho)
-            scaled = scale_orthogonal_update(ortho, group["adjust_lr"]).reshape(original_shape)
-            self._residual_sum += float(residual)
-            self._residual_count += 1
-            self._rms_sum += float(scaled.pow(2).mean().sqrt())
-            self._rms_count += 1
+            if "method" in group:
+                scaled, mix = direction(matrix, group)
+            else:
+                # Preserve legacy NS scaling and raw residual for train.py.
+                raw = zeropower_via_newtonschulz5(matrix, steps=group["ns_steps"])
+                scaled = scale_orthogonal_update(raw, group["adjust_lr"])
+                mix = scaled.new_zeros(())
+            interval = group.get("metrics_every", 1)
+            if interval and (self._steps - 1) % interval == 0:
+                normalized = unit(scaled) / max(matrix.shape)**0.5 if "method" in group else raw
+                stats = torch.stack((orthogonality_residual(normalized),
+                                     scaled.square().mean().sqrt(), mix,
+                                     (unit(matrix.float()) * unit(scaled)).mean()))
+                self._stats = stats if self._stats is None else self._stats + stats
+                self._count += 1
+            scaled = scaled.reshape(original_shape)
             param.mul_(1 - lr * wd)
             param.add_(scaled.to(dtype=param.dtype), alpha=-lr)
 
