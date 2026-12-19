@@ -1,6 +1,12 @@
 # Muon on CIFAR-10
 
-**新实验入口** 见 [STUDY.md](STUDY.md)。下文保留旧实验记录，旧学习率和测试集选轮结果不作为新实验依据。
+**主实验已切换到 Keller AirBench CifarNet** · [交给下一位 AI 的实验计划](EXPERIMENT_PLAN.md) · [待填表格](TABLES.md) · [训练入口](airbench/run.py)
+
+运行 `python -m airbench.run plan`。正式结果使用新入口生成，禁止混入历史测试集选轮数字。ResNet-18 仅用于后续迁移验证，见 [STUDY.md](STUDY.md)。
+
+---
+
+## 历史记录 · ResNet-18（以下不是本轮执行说明）
 
 课程大作业。在 CIFAR ResNet-18 上实现 Muon，并与 AdamW、带动量 SGD 对比。二维权重走 Muon，分类头、偏置和 BatchNorm 走 AdamW。
 
