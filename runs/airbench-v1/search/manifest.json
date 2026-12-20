@@ -1,0 +1,260 @@
+{
+  "power": false,
+  "compiled": true,
+  "data": "<repo>/cifar10",
+  "torch": "2.4.1+cu121",
+  "vision": "0.19.1+cu121",
+  "cuda": "12.1",
+  "gpu": "NVIDIA A100-SXM4-40GB MIG 3g.20gb",
+  "python": "3.11.16",
+  "code": "5dc07c8871010b4c2b3278a3367debbcb279d21e1c17e19b454a0a4aab41ce6d",
+  "phase": "search",
+  "jobs": [
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.36
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.36
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.36
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.36
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.36
+    },
+    {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 1e-05
+    },
+    {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 3e-05
+    },
+    {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 0.0001
+    },
+    {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 0.0003
+    },
+    {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 0.001
+    },
+    {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.0003
+    },
+    {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.001
+    },
+    {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.003
+    },
+    {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.01
+    },
+    {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.03
+    }
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "selected": null
+}

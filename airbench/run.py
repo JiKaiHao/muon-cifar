@@ -26,7 +26,8 @@ def main():
         for name in ("smoke", "search", "ablate", "diagnose"):
             jobs = design(name, args.power)
             print(name, len(jobs), "configs x", len(SEEDS[name]), "seeds")
-        print("final:", 7+int(args.power), "to", 12+2*int(args.power), "configs x 20 seeds")
+        print("final:", 7+int(args.power), "to", 12+2*int(args.power), "configs x",
+              len(SEEDS["final"]), "seeds")
         return
     if phase == "report":
         if not any((root/d/"manifest.json").exists() for d in ("search", "ablate", "final")):

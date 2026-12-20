@@ -5,10 +5,14 @@ import statistics as stats
 
 PRIMARY = ("keller", "rms", "qr", "fixed", "adaptive", "sgd", "adamw")
 GRID = (.12, .18, .24, .30, .36)
-RATES = {"sgd": (.00001, .00003, .0001, .0003, .001),
-         "adamw": (.0003, .001, .003, .01, .03)}
-SEEDS = {"smoke": [999], "search": list(range(3)), "ablate": list(range(3)),
-         "diagnose": [0], "final": list(range(100, 120))}
+# Protocol v2 (see EXPERIMENT_PLAN.md, section 5). The v1 validation run showed
+# that three seeds cannot resolve differences of a few tenths of a point, and
+# that the v1 SGD grid ended at its best value. Seeds were increased and the two
+# baseline grids recentred using validation data only, before any test run.
+RATES = {"sgd": (.0003, .001, .003, .01, .03),
+         "adamw": (.001, .002, .003, .005, .01)}
+SEEDS = {"smoke": [999], "search": list(range(10)), "ablate": list(range(20)),
+         "diagnose": [0, 1, 2], "final": list(range(100, 150))}
 
 
 def cfg(method, lr=.24, **kwargs):
@@ -147,10 +151,10 @@ def tables(root=None, power=False):
         else:
             meta, data = records(root, "diagnose")
             for c in meta["jobs"]:
-                values = next(iter(data[key(c)].values()))["layer_means"]
+                values = [layer for row in data[key(c)].values() for layer in row["layer_means"]]
                 cells = [f"{stats.mean(col):.5f}" for col in zip(*values)]
                 if c["direction"]["method"] not in ("fixed", "adaptive"):
                     cells[-1] = "—"
                 lines.append(f"| {label(c)} | " + " | ".join(cells) + " |")
-        chunks.extend(["## 诊断附表　单个验证种子，六层和全部更新等权平均", "\n".join(lines)])
+        chunks.extend(["## 诊断附表　验证种子、六层和全部更新等权平均", "\n".join(lines)])
     return "\n\n".join(chunks)+"\n"

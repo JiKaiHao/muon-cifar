@@ -1,8 +1,8 @@
 # Muon on CIFAR-10
 
-**主实验已切换到 Keller AirBench CifarNet** · [交给下一位 AI 的实验计划](EXPERIMENT_PLAN.md) · [待填表格](TABLES.md) · [训练入口](airbench/run.py)
+**主实验是 Keller AirBench CifarNet 上的更新方向对照，已完成** · [结论](RESULTS.md) · [计划与协议修订](EXPERIMENT_PLAN.md) · [表格](TABLES.md) · [训练入口](airbench/run.py)
 
-运行 `python -m airbench.run plan`。正式结果使用新入口生成，禁止混入历史测试集选轮数字。ResNet-18 仅用于后续迁移验证，见 [STUDY.md](STUDY.md)。
+一句话：四个干预都没有超过原始 Muon；谱越平越好；三步 Newton–Schulz 已拿到精确极分解几乎全部的收益。带检验的完整表格在 `runs/airbench-v2/ANALYSIS.md`、`runs/airbench-v3/ANALYSIS.md`、`runs/airbench-v4/ANALYSIS.md`。ResNet-18 仅用于后续迁移验证，见 [STUDY.md](STUDY.md)，其历史数字不与新表混用。
 
 ---
 

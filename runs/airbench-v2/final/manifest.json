@@ -1,0 +1,199 @@
+{
+  "power": true,
+  "compiled": true,
+  "data": "<repo>/cifar10",
+  "torch": "2.4.1+cu121",
+  "vision": "0.19.1+cu121",
+  "cuda": "12.1",
+  "gpu": "NVIDIA A100-SXM4-40GB MIG 3g.20gb",
+  "python": "3.11.16",
+  "code": "beff83a6d64e71e74f68da4e77349d53ffd6c377e218069010d0aecca91cbe44",
+  "phase": "final",
+  "jobs": [
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.5
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 0.001
+    },
+    {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.003
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.5
+      },
+      "lr": 0.18
+    }
+  ],
+  "seeds": [
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109,
+    110,
+    111,
+    112,
+    113,
+    114,
+    115,
+    116,
+    117,
+    118,
+    119,
+    120,
+    121,
+    122,
+    123,
+    124,
+    125,
+    126,
+    127,
+    128,
+    129,
+    130,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    139,
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    146,
+    147,
+    148,
+    149
+  ],
+  "selected": {
+    "keller": {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    "rms": {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    "qr": {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.18
+    },
+    "fixed": {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.18
+    },
+    "adaptive": {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    "sgd": {
+      "direction": {
+        "method": "sgd"
+      },
+      "lr": 0.001
+    },
+    "adamw": {
+      "direction": {
+        "method": "adamw"
+      },
+      "lr": 0.003
+    },
+    "power": {
+      "direction": {
+        "method": "power",
+        "alpha": 0.5
+      },
+      "lr": 0.18
+    }
+  }
+}

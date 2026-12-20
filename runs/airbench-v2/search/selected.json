@@ -1,0 +1,57 @@
+{
+  "keller": {
+    "direction": {
+      "method": "keller",
+      "steps": 3
+    },
+    "lr": 0.24
+  },
+  "rms": {
+    "direction": {
+      "method": "rms",
+      "steps": 3
+    },
+    "lr": 0.24
+  },
+  "qr": {
+    "direction": {
+      "method": "qr"
+    },
+    "lr": 0.18
+  },
+  "fixed": {
+    "direction": {
+      "method": "fixed",
+      "steps": 3,
+      "mix": 0.25
+    },
+    "lr": 0.18
+  },
+  "adaptive": {
+    "direction": {
+      "method": "adaptive",
+      "steps": 3,
+      "mix": 0.25
+    },
+    "lr": 0.24
+  },
+  "sgd": {
+    "direction": {
+      "method": "sgd"
+    },
+    "lr": 0.001
+  },
+  "adamw": {
+    "direction": {
+      "method": "adamw"
+    },
+    "lr": 0.003
+  },
+  "power": {
+    "direction": {
+      "method": "power",
+      "alpha": 0.5
+    },
+    "lr": 0.18
+  }
+}

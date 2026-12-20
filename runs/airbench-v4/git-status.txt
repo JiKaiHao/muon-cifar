@@ -1,0 +1,14 @@
+ M .gitignore
+ M EXPERIMENT_PLAN.md
+ M airbench/engine.py
+ M airbench/protocol.py
+ M airbench/run.py
+?? runs/airbench-v1/
+?? runs/airbench-v2/
+?? runs/airbench-v3/
+?? runs/airbench-v4/
+?? scripts/airbench_confirm.py
+?? scripts/analyze_airbench.py
+?? scripts/debug_fp16_loss.py
+?? scripts/plot_airbench.py
+?? scripts/slurm_worker.sh

@@ -1,0 +1,16 @@
+{
+  "keller4": {
+    "direction": {
+      "method": "keller",
+      "steps": 4
+    },
+    "lr": 0.3
+  },
+  "polar": {
+    "direction": {
+      "method": "power",
+      "alpha": 0.0
+    },
+    "lr": 0.24
+  }
+}

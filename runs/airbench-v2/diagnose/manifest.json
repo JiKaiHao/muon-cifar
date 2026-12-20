@@ -1,0 +1,63 @@
+{
+  "power": true,
+  "compiled": true,
+  "data": "<repo>/cifar10",
+  "torch": "2.4.1+cu121",
+  "vision": "0.19.1+cu121",
+  "cuda": "12.1",
+  "gpu": "NVIDIA A100-SXM4-40GB MIG 3g.20gb",
+  "python": "3.11.16",
+  "code": "beff83a6d64e71e74f68da4e77349d53ffd6c377e218069010d0aecca91cbe44",
+  "phase": "diagnose",
+  "jobs": [
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "rms",
+        "steps": 3
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "qr"
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "fixed",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "adaptive",
+        "steps": 3,
+        "mix": 0.25
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.5
+      },
+      "lr": 0.24
+    }
+  ],
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "selected": null
+}

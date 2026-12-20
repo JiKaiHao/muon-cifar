@@ -1,0 +1,5 @@
+smoke 7 configs x 1 seeds
+search 35 configs x 10 seeds
+ablate 24 configs x 20 seeds
+diagnose 5 configs x 3 seeds
+final: 7 to 12 configs x 50 seeds

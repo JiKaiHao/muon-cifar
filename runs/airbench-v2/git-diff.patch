@@ -1,0 +1,125 @@
+diff --git a/.gitignore b/.gitignore
+index 8db4f1a..927c60e 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -34,3 +34,4 @@ runs/_launcher/
+ # the PDF figures used by the report are kept as deliverables.
+ paper/iclr2026_submission/figures/*.png
+ paper/iclr2026_submission/iclr2026_conference.pdf
++cifar10/
+diff --git a/EXPERIMENT_PLAN.md b/EXPERIMENT_PLAN.md
+index ec62253..34ddaa2 100644
+--- a/EXPERIMENT_PLAN.md
++++ b/EXPERIMENT_PLAN.md
+@@ -104,3 +104,42 @@ CifarNet 从头训练。白化卷积由训练子集前 5000 张估计，偏置
+ - 每阶段 manifest.json 给出计划。每个配置和种子有独立 JSON。diagnose 的 layer_means 和 step_means 每行依次为更新 RMS、去整体尺度后的短边 Gram 残差、最终方向与 B 的余弦、混合比例。仅 fixed/adaptive 解读最后一列。step_means 可绘制 λ 随训练步数变化图。默认保存指标，不保存模型。
+ - report 仅汇总已启动的阶段。未完成阶段报错时不要沿用旧 TABLES.md。表 1A 固定 LR，表 1B 各自验证集选参，表 2 验证消融，附表展示完整搜索和诊断。准确率和差值分别以百分数和百分点报告，差值按相同种子相减再求均值和样本标准差，参照同表 Keller。训练时间为中位数。不要把 0.1 个百分点称为 10%。
+ - 最终交付 `$OUT/TABLES.md`、selected.json、原始 JSON、环境与日志、简短结论及失败说明。检查 final 的 manifest 和所有方法 n=20 后再将真实表格复制到仓库 TABLES.md。保留原始结果在持久盘，Git 仅纳入精简结果和说明，勿上传数据集、环境密钥或整份缓存。报告先描述观察，再解释假设；若差值接近波动，明确证据有限。
++
++## 5. 协议修订 v2（2026-12-19，写于任何测试集运行之前）
++
++v1 按第 3 节原协议在 `runs/airbench-v1` 跑了 smoke、search、ablate、diagnose，只用验证集，没有运行 final。v1 作为预实验保留，不进入结论表。它暴露了下面几个问题，v2 逐条修订，全部决定只依据验证集数据，测试集至此未被查看。
++
++| 问题 | v1 的证据 | v2 的修订 |
++|---|---|---|
++| 有限性检查误报 | Keller 原配方在第 176 步被判为非有限损失。`scripts/debug_fp16_loss.py` 显示 FP16 求和损失从第 32 步起为 inf，FP64 重算为 1900–2700，logits、梯度、权重全程有限 | `engine.fit` 改为检查末步 logits 和全部权重。训练数值路径未改动 |
++| 种子太少 | 3 个种子下 Keller 的 TTA 标准差约 0.06–0.09 个百分点，但配对差的 95% 区间普遍宽于 ±0.3，几乎所有比较无法判定 | search 10 个种子，ablate 20 个，diagnose 3 个，final 50 个（100–149） |
++| SGD 网格触边 | 最优值 1e-3 是网格上端，且比 3e-4 高 0.95 个百分点 | SGD 网格整体上移为 3e-4/1e-3/3e-3/1e-2/3e-2 |
++| AdamW 网格过粗 | 最优 3e-3，相邻的 1e-3 和 1e-2 分别低 2.0 和 4.4 个百分点，半个数量级的间隔跨过了峰 | AdamW 网格加密为 1e-3/2e-3/3e-3/5e-3/1e-2，仍是 5 个候选 |
++| 缺少精确对照 | fixed 和 adaptive 只是“恢复谱信息”的近似手段；qr 与 NS 的比较混入了 NS 不精确这一因素 | 全程加 `--power`：α=0 是精确极因子，α=1 是保留全部奇异值的动量方向，α 在两者之间连续插值 |
++| 只有描述统计 | 原表只给配对差的均值和标准差 | `scripts/analyze_airbench.py` 给出配对差的 95% t 区间、配对 t 检验、符号翻转置换检验和表内 Holm 校正 |
++
++预先固定的判定规则：主指标是 TTA 准确率，主比较是表 1A（固定 LR 0.24，测试集）里四个干预和 power 对 Keller 的配对差。最小关注效应 SESOI 取 0.10 个百分点。Holm 校正后 p < 0.05 记为更好或更差；95% 区间完全落在 ±0.10 之内记为等效；其余记为未能判定。表 1B（各自选参）用同一规则，用来检查结论是否依赖学习率。表 2 的消融只在验证集上解释曲线形状。
++
++运行不是逐位可复现的：同一种子在不同阶段、不同代码路径下结果不同（v1 中 Keller 在 search 和 ablate 的三种子均值相差 0.06 个百分点，数学上等价的 fixed mix=0 与 Keller 也不逐位相同）。因此按种子配对只能消去一部分方差。fixed mix=0 对 Keller 的差值在 v2 中当作 A/A 对照报告，用来标定纯噪声下差值的大小。
++
++SGD 和 AdamW 仍只替换 6 个卷积核的优化器，SGD 无权重衰减。它们的结论只限于“这一配方下、这一网格内”。
++
++v2 命令与第 2 节相同，输出目录 `runs/airbench-v2`，全程带 `--power`，GPU 为 A100 的 MIG 3g.20gb 切片（队列原因）。计时只在本目录内部比较，不与上游 2.59 秒比较。
++
++## 6. 确认实验 v3（2026-12-19 18:04 预先登记）
++
++登记时 v2 final 已于 18:04 开始运行，但它的任何结果、日志都还没有被查看；本节内容只依据验证集。
++
++v2 的验证集消融（表 2，20 个种子）给出了三条原协议的测试集阶段无法检验的线索：
++
++- power α=0（精确极因子）对 keller steps=3 的配对差为 +0.18 个百分点，表内 Holm 校正后 p=0.017；
++- keller steps=4 对 steps=3 为 +0.14，未校正 p=0.018，校正后不显著；
++- 原协议指出 qr 的更严格对照是 power α=0，但二者只在验证集出现，且没有直接配对比较。
++
++原协议的 final 只含 power α=0.5，因此上面三条都没有测试集证据。v3 是针对它们的独立确认，不修改 v2 的任何结果。
++
++- 输出目录 `runs/airbench-v3`，代码在 v2 全部结束后才改动，v2 的代码指纹保持不变。
++- search2（验证集，种子 0–9）：对 keller steps=4 和 power α=0 在 0.12/0.18/0.24/0.30/0.36 上选学习率，规则同第 3 节。qr 沿用 v2 选出的 0.18。
++- confirm（测试集，种子 200–249，与 v2 final 的 100–149 不重叠）：keller steps=3、keller steps=4、power α=0、qr 各在 0.24 下训练；keller steps=4、power α=0 若选出的学习率不是 0.24，再加各自选参的一组；qr 再加 0.18 一组。
++- 主比较三项，固定学习率 0.24，同种子配对，Holm 校正：C1 power α=0 − keller steps=3；C2 keller steps=4 − keller steps=3；C3 qr − power α=0。判定规则和 SESOI（0.10 个百分点）同第 5 节。选参后的同三项比较作为次要结果，另成一族。
++- 无论结果方向如何都报告。若 C1、C2 在测试集上不成立，结论写为“验证集上的优势未能复现”。
+diff --git a/airbench/engine.py b/airbench/engine.py
+index da625f3..39ba8f1 100644
+--- a/airbench/engine.py
++++ b/airbench/engine.py
+@@ -78,7 +78,13 @@ def fit(model, train, check, cfg, seed, compiled=True, diagnostics=False, epochs
+             model.zero_grad(set_to_none=True)
+             step += 1
+     elapsed = clock() - start
+-    if step != steps or not torch.isfinite(loss.detach()):
++    # The summed, label-smoothed loss is computed in FP16 as upstream does, and
++    # its value overflows to inf once the model is confident even though every
++    # gradient is finite (see scripts/debug_fp16_loss.py). Test what training
++    # actually depends on: the last logits and all weights.
++    finite = torch.isfinite(logits.detach()).all() and all(
++        torch.isfinite(p).all() for p in model.parameters())
++    if step != steps or not finite:
+         raise FloatingPointError(f"invalid run at step {step}: {cfg}, seed {seed}")
+     result = dict(steps=step, train_s=elapsed, seed=seed, config=cfg)
+     for level, name in [(0, "plain"), (2, "tta")]:
+diff --git a/airbench/protocol.py b/airbench/protocol.py
+index 4664e12..0a678d7 100644
+--- a/airbench/protocol.py
++++ b/airbench/protocol.py
+@@ -5,10 +5,14 @@ import statistics as stats
+ 
+ PRIMARY = ("keller", "rms", "qr", "fixed", "adaptive", "sgd", "adamw")
+ GRID = (.12, .18, .24, .30, .36)
+-RATES = {"sgd": (.00001, .00003, .0001, .0003, .001),
+-         "adamw": (.0003, .001, .003, .01, .03)}
+-SEEDS = {"smoke": [999], "search": list(range(3)), "ablate": list(range(3)),
+-         "diagnose": [0], "final": list(range(100, 120))}
++# Protocol v2 (see EXPERIMENT_PLAN.md, section 5). The v1 validation run showed
++# that three seeds cannot resolve differences of a few tenths of a point, and
++# that the v1 SGD grid ended at its best value. Seeds were increased and the two
++# baseline grids recentred using validation data only, before any test run.
++RATES = {"sgd": (.0003, .001, .003, .01, .03),
++         "adamw": (.001, .002, .003, .005, .01)}
++SEEDS = {"smoke": [999], "search": list(range(10)), "ablate": list(range(20)),
++         "diagnose": [0, 1, 2], "final": list(range(100, 150))}
+ 
+ 
+ def cfg(method, lr=.24, **kwargs):
+@@ -147,10 +151,10 @@ def tables(root=None, power=False):
+         else:
+             meta, data = records(root, "diagnose")
+             for c in meta["jobs"]:
+-                values = next(iter(data[key(c)].values()))["layer_means"]
++                values = [layer for row in data[key(c)].values() for layer in row["layer_means"]]
+                 cells = [f"{stats.mean(col):.5f}" for col in zip(*values)]
+                 if c["direction"]["method"] not in ("fixed", "adaptive"):
+                     cells[-1] = "—"
+                 lines.append(f"| {label(c)} | " + " | ".join(cells) + " |")
+-        chunks.extend(["## 诊断附表　单个验证种子，六层和全部更新等权平均", "\n".join(lines)])
++        chunks.extend(["## 诊断附表　验证种子、六层和全部更新等权平均", "\n".join(lines)])
+     return "\n\n".join(chunks)+"\n"
+diff --git a/airbench/run.py b/airbench/run.py
+index ae51f71..9fb154c 100644
+--- a/airbench/run.py
++++ b/airbench/run.py
+@@ -26,7 +26,8 @@ def main():
+         for name in ("smoke", "search", "ablate", "diagnose"):
+             jobs = design(name, args.power)
+             print(name, len(jobs), "configs x", len(SEEDS[name]), "seeds")
+-        print("final:", 7+int(args.power), "to", 12+2*int(args.power), "configs x 20 seeds")
++        print("final:", 7+int(args.power), "to", 12+2*int(args.power), "configs x",
++              len(SEEDS["final"]), "seeds")
+         return
+     if phase == "report":
+         if not any((root/d/"manifest.json").exists() for d in ("search", "ablate", "final")):

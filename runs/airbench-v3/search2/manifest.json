@@ -1,0 +1,96 @@
+{
+  "compiled": true,
+  "data": "<repo>/cifar10",
+  "torch": "2.4.1+cu121",
+  "vision": "0.19.1+cu121",
+  "cuda": "12.1",
+  "gpu": "NVIDIA A100-SXM4-40GB MIG 3g.20gb",
+  "python": "3.11.16",
+  "code": "0cf4222a9e8b9902fff3952e9f560eedfa13ea03bba05946675d799b86898dcb",
+  "phase": "search2",
+  "jobs": [
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 4
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 4
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 4
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 4
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "keller",
+        "steps": 4
+      },
+      "lr": 0.36
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.0
+      },
+      "lr": 0.12
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.0
+      },
+      "lr": 0.18
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.0
+      },
+      "lr": 0.24
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.0
+      },
+      "lr": 0.3
+    },
+    {
+      "direction": {
+        "method": "power",
+        "alpha": 0.0
+      },
+      "lr": 0.36
+    }
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+  ],
+  "selected": null
+}

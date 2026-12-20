@@ -12,6 +12,12 @@ runs/*
 !runs/ablation/
 !runs/sweep/
 !runs/sgd_lr01/
+# AirBench study: v1 pilot, v2 main run, v3 confirmation. Small JSON records,
+# tables, analysis and figures only.
+!runs/airbench-v1/
+!runs/airbench-v2/
+!runs/airbench-v3/
+!runs/airbench-v4/
 runs/**/*.pt
 runs/_launcher/
 
@@ -34,3 +40,4 @@ runs/_launcher/
 # the PDF figures used by the report are kept as deliverables.
 paper/iclr2026_submission/figures/*.png
 paper/iclr2026_submission/iclr2026_conference.pdf
+cifar10/

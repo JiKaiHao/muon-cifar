@@ -1,0 +1,10 @@
+{
+  "compiled": true,
+  "data": "<repo>/cifar10",
+  "torch": "2.4.1+cu121",
+  "vision": "0.19.1+cu121",
+  "cuda": "12.1",
+  "gpu": "NVIDIA A100-SXM4-40GB MIG 3g.20gb",
+  "python": "3.11.16",
+  "code": "5aa88a429836db8379292a235bbc7275713bf0f431008f1f56ca30f3d2cb7e87"
+}

@@ -78,7 +78,13 @@ def fit(model, train, check, cfg, seed, compiled=True, diagnostics=False, epochs
             model.zero_grad(set_to_none=True)
             step += 1
     elapsed = clock() - start
-    if step != steps or not torch.isfinite(loss.detach()):
+    # The summed, label-smoothed loss is computed in FP16 as upstream does, and
+    # its value overflows to inf once the model is confident even though every
+    # gradient is finite (see scripts/debug_fp16_loss.py). Test what training
+    # actually depends on: the last logits and all weights.
+    finite = torch.isfinite(logits.detach()).all() and all(
+        torch.isfinite(p).all() for p in model.parameters())
+    if step != steps or not finite:
         raise FloatingPointError(f"invalid run at step {step}: {cfg}, seed {seed}")
     result = dict(steps=step, train_s=elapsed, seed=seed, config=cfg)
     for level, name in [(0, "plain"), (2, "tta")]:
