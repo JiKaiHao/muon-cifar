@@ -63,6 +63,7 @@ def plot_search(root: Path, out: Path) -> None:
         ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
     fig.savefig(out / "search.png", dpi=180)
+    fig.savefig(out / "search.pdf")
     plt.close(fig)
 
 
@@ -92,6 +93,7 @@ def plot_ablate(root: Path, out: Path) -> None:
             ax.text(0.5, 0.5, "not run", transform=ax.transAxes, ha="center", color="#888888")
     fig.tight_layout()
     fig.savefig(out / "ablate.png", dpi=180)
+    fig.savefig(out / "ablate.pdf")
     plt.close(fig)
 
 
@@ -125,6 +127,7 @@ def plot_final(root: Path, out: Path) -> None:
         style(ax, "Δ TTA vs Keller (pp), 95% CI; band = ±0.10 pp", "", title)
     fig.tight_layout()
     fig.savefig(out / "final.png", dpi=180)
+    fig.savefig(out / "final.pdf")
     plt.close(fig)
 
 
@@ -144,15 +147,25 @@ def plot_diagnose(root: Path, out: Path) -> None:
     axes[0].legend(frameon=False, fontsize=7)
     fig.tight_layout()
     fig.savefig(out / "diagnose.png", dpi=180)
+    fig.savefig(out / "diagnose.pdf")
     plt.close(fig)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--out", type=Path, help="figure directory (default: <root>/figures)")
+    parser.add_argument("--scale", type=float, default=1.0,
+                        help="shrink the canvas by this factor so text is larger in print")
     args = parser.parse_args()
-    out = args.root / "figures"
+    out = args.out or args.root / "figures"
     out.mkdir(exist_ok=True)
+    if args.scale != 1.0:
+        subplots = plt.subplots
+
+        def scaled(*a, figsize, **kw):
+            return subplots(*a, figsize=tuple(args.scale * v for v in figsize), **kw)
+        plt.subplots = scaled
     for phase, fn in [("search", plot_search), ("ablate", plot_ablate),
                       ("final", plot_final), ("diagnose", plot_diagnose)]:
         if (args.root / phase / "manifest.json").exists():
