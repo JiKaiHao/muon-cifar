@@ -18,6 +18,7 @@ runs/*
 !runs/airbench-v2/
 !runs/airbench-v3/
 !runs/airbench-v4/
+!runs/airbench-v5/
 runs/**/*.pt
 runs/_launcher/
 
@@ -39,5 +40,6 @@ runs/_launcher/
 # Generated previews and the compiled template sample.  The report PDF and
 # the PDF figures used by the report are kept as deliverables.
 paper/iclr2026_submission/figures/*.png
+!paper/iclr2026_submission/figures/legacy_*.png
 paper/iclr2026_submission/iclr2026_conference.pdf
 cifar10/

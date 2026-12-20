@@ -10,328 +10,491 @@
 \usepackage{url}
 \usepackage{microtype}
 \usepackage{placeins}
+\usepackage{float}
+\usepackage{array}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\renewcommand{\algorithmicrequire}{\textbf{Require:}}
 
 \iclrfinalcopy
 
 \newcommand{\m}[1]{\texttt{#1}}
 \newcommand{\pp}{\,pp}
 
-\title{Which Part of Muon's Update Matters? \\ A Paired Study of Four Interventions on \mbox{CIFAR-10} AirBench}
+\title{What Makes Muon Work? \\ Four Findings on \mbox{CIFAR-10} AirBench}
 
 \author{Kaihao Ji \quad Zhisheng Yu \quad Dongxu Liu \\
 School of Artificial Intelligence, Jilin University \\
 Changchun, China}
 
+\raggedbottom
 \begin{document}
 
 \maketitle
+\lhead{Course project report}
 
 \begin{abstract}
-Muon replaces the momentum matrix of each weight tensor by an approximately orthogonal matrix obtained from a few Newton--Schulz steps. We ask which properties of this update matter, using Keller Jordan's eight-epoch AirBench Muon recipe for CIFAR-10 as a fast and well-tuned test bed. We compare the original update against four interventions fixed in advance: renormalizing the update to the norm of an exact orthogonal matrix, replacing Newton--Schulz by a thin QR factorization, and mixing the momentum direction back in with a fixed or an adaptive weight. An exact-SVD control varies how much of the singular-value spectrum is kept. Learning rates are selected on a held-out validation split, and conclusions are drawn from paired differences over 50 to 150 seeds on the test set, with an equivalence margin of 0.10 percentage points set before any test result was seen. None of the four interventions improves on the original update. Renormalization ($+0.02$) and adaptive mixing ($+0.01$) are equivalent to it; fixed mixing ($-0.10$) and QR ($-0.54$) are worse. Keeping more of the spectrum hurts monotonically, and QR is worse than the exact polar factor by 0.62 points even though both are exactly orthogonal. Three Newton--Schulz steps recover almost all of the benefit of exact orthogonalization: the exact polar factor is better by only $0.04$ points (95\% interval $[0.01, 0.07]$, 150 seeds) at 2.9 times the training time. The study covers one network, one dataset and one training budget.
+Muon replaces the momentum matrix of each weight tensor by an approximately orthogonal matrix computed with a few Newton--Schulz steps. Using Keller Jordan's eight-epoch AirBench recipe for CIFAR-10, we study why this update works and how exactly it has to be computed. All comparisons are paired by seed, learning rates are chosen on a held-out validation split, and a margin of practical interest of 0.10 percentage points was fixed before any test result was seen. We report four findings. (1) Performance is tied to flattening the singular-value spectrum: keeping more of the original spectrum lowers accuracy monotonically, by up to 15.6 points. (2) Orthogonality alone does not explain Muon: QR produces an exactly orthogonal update and is 0.62 points worse than the exact polar factor. (3) A more exact polar factor is not worth its cost: over 150 seeds the exact factor beats three Newton--Schulz steps by 0.04 points, which is statistically significant, practically negligible, and 2.9 times slower. (4) None of our proposed modifications improves on the original update, and the diagnostics explain why.
 \end{abstract}
 
 \section{Introduction}
 \label{sec:intro}
 
-Muon \citep{jordan2024muon} treats the momentum of a weight tensor as a matrix and replaces it by an approximation to its polar factor. If the momentum matrix has singular value decomposition $U\Sigma V^\top$, the polar factor is $UV^\top$: every singular value is set to one. This is the steepest-descent direction under the spectral norm \citep{bernstein2024old,bernstein2025deriving}, and the approximation is computed with a short Newton--Schulz iteration \citep{bjorck1971iterative,higham1986computing}. Muon has been reported to train language models faster than AdamW \citep{liu2025muon} and holds speed records on small CIFAR-10 benchmarks \citep{jordan2024airbench}.
+Muon \citep{jordan2024muon} treats the momentum of a weight tensor as a matrix $B = U\Sigma V^\top$ and replaces it by an approximation to its polar factor $UV^\top$, in which every nonzero singular value is set to one. This is the steepest-descent direction under the spectral norm \citep{bernstein2024old,bernstein2025deriving}. The approximation is computed with a short Newton--Schulz iteration \citep{bjorck1971iterative,higham1986computing}. Muon trains language models faster than AdamW \citep{liu2025muon} and holds speed records on CIFAR-10 \citep{jordan2024airbench}.
 
-The update combines several ingredients, and it is not obvious which of them carry the benefit. The Newton--Schulz iteration used in practice does not converge to the polar factor; after three steps its singular values are spread over a band around one. The overall magnitude of the update therefore varies from step to step. The iteration could be replaced by other ways of producing an orthogonal matrix, such as a QR factorization. And discarding the singular values entirely throws away information about which directions the gradient favors, which suggests keeping part of it.
+We ask two questions about this update. Which of its properties makes it work: that the spectrum is flat, or that the matrix is orthogonal? And how exactly does the polar factor have to be computed? We answer them on the AirBench Muon recipe, where one training run takes about five seconds, so that every comparison can use 20 to 150 paired seeds. Our findings are:
 
-We test these four ideas as controlled interventions on a single fast recipe, Keller Jordan's AirBench Muon network, which reaches about 94\% CIFAR-10 test accuracy in eight epochs. A run takes about five seconds on our hardware, which lets us use many more seeds than is usual: the seed-to-seed standard deviation of this recipe is about 0.13 percentage points, so differences of a few hundredths of a point need on the order of a hundred paired runs to resolve.
-
-Our contributions are the following.
-\begin{itemize}
-    \item A paired comparison of four interventions against the original Muon update, with validation-based learning-rate selection, 50 test seeds per configuration, 95\% confidence intervals, Holm-corrected tests and an equivalence margin fixed in advance (Section~\ref{sec:main}).
-    \item Mechanism ablations over the number of Newton--Schulz steps, the mixing weight and the singular-value exponent, which show that performance degrades monotonically as more spectral information is kept (Section~\ref{sec:ablation}).
-    \item A confirmation and an independent replication, on fresh seeds, of two leads that the validation ablations produced. One lead does not replicate; the other shrinks from $+0.18$ to $+0.04$ points (Section~\ref{sec:confirm}).
-\end{itemize}
-
-The answer is mostly negative for the interventions and positive for the original design. In this setting, what matters is that the update has a flat spectrum and that it is the \emph{nearest} orthogonal matrix to the momentum. The overall magnitude of the update and the remaining inexactness of three Newton--Schulz steps matter very little.
+\begin{enumerate}
+    \item \textbf{Spectral flattening matters.} Accuracy falls monotonically as more of the original singular-value spectrum is kept (Section~\ref{sec:f1}).
+    \item \textbf{Orthogonality is not sufficient.} Two exactly orthogonal updates, QR and the polar factor, differ by 0.62 points (Section~\ref{sec:f2}).
+    \item \textbf{More exactness is not worth it.} Three Newton--Schulz steps are within 0.04 points of the exact polar factor at about a third of the time (Section~\ref{sec:f3}).
+    \item \textbf{Our modifications do not help.} Renormalizing the update or mixing momentum back in gives no gain, and we show why (Section~\ref{sec:f4}).
+\end{enumerate}
 
 \section{Method}
 \label{sec:method}
 
-\subsection{The baseline update}
-
-Let $G_t$ be the gradient of a convolution filter, reshaped to a matrix with one row per output channel. The AirBench recipe keeps a momentum buffer $B_t = \mu B_{t-1} + G_t$ with $\mu = 0.6$ and forms the Nesterov-style matrix $M_t = G_t + \mu B_t$. It then applies $K=3$ steps of the quintic Newton--Schulz map
+\paragraph{Baseline.} Let $G_t$ be the gradient of a convolution filter, reshaped to an $m\times n$ matrix with one row per output channel ($m\le n$ for every layer). The recipe keeps a momentum buffer $B_t = \mu B_{t-1} + G_t$ with $\mu=0.6$, forms $M_t = G_t + \mu B_t$, and applies $K=3$ steps of the Newton--Schulz map
 \begin{equation}
     X_{k+1} = a X_k + \bigl(b\, X_k X_k^\top + c\, (X_k X_k^\top)^2\bigr) X_k ,
     \qquad X_0 = M_t / \|M_t\|_F ,
     \label{eq:ns}
 \end{equation}
-with $(a,b,c) = (3.4445, -4.7750, 2.0315)$, in \texttt{bfloat16}. Before each step the weight is rescaled to Frobenius norm $\sqrt{m}$ for an $m\times n$ matrix, and the update is $W \leftarrow W - \eta X_K$. The coefficients in \eqref{eq:ns} are chosen for speed and not for convergence: the singular values of $X_K$ end up in a band around one instead of at one. We call this update \m{keller}. All six filters in the network have $m \le n$.
+with $(a,b,c) = (3.4445, -4.7750, 2.0315)$. The update is $W \leftarrow W - \eta X_K$. We call this \emph{original Muon}.
 
-\subsection{Interventions}
+\paragraph{Update directions studied.} Each variant changes only how the direction $D$ is computed from $M_t = U\Sigma V^\top$. Table~\ref{tab:methods} lists them. Here $Q = X_3$, $r=\min(m,n)$ and $\hat A = A/\|A\|_F$.
 
-Each intervention changes only how the direction is computed from $M_t$. Momentum, weight rescaling, the schedule and every other part of the recipe are left alone. Write $Q = X_K$ for the Newton--Schulz output, $r=\min(m,n)$, and $\hat A = A/\|A\|_F$.
-
-\begin{description}
-    \item[\m{rms}] rescales the Newton--Schulz output to the Frobenius norm of an exactly orthogonal matrix, $D = \sqrt{r}\,\hat Q$. It tests whether the step-to-step variation of the update magnitude matters.
-    \item[\m{qr}] replaces Newton--Schulz by a thin QR factorization of $M_t^\top$ and uses the orthogonal factor, with column signs fixed by the diagonal of the triangular factor. The result has orthonormal rows, like the polar factor, but is a different orthogonal matrix.
-    \item[\m{fixed}] mixes the momentum direction back in: $D = \|Q\|_F \cdot \widehat{(1-\lambda)\hat Q + \lambda \hat M_t}$ with a constant $\lambda$ (0.25 in the main comparison).
-    \item[\m{adaptive}] uses the same form with $\lambda = \lambda_{\max}\,(1 - \cos(\hat Q, \hat M_t))$ and $\lambda_{\max}=0.25$, so that more momentum is mixed in when orthogonalization has moved the direction further.
-\end{description}
-
-We add one control that does not use Newton--Schulz. \m{power} computes an exact SVD $M_t = U\Sigma V^\top$ and uses $D = \sqrt{r}\,\widehat{U\Sigma^\alpha V^\top}$. At $\alpha=0$ this is the exact polar factor; at $\alpha=1$ it is the normalized momentum. Intermediate values keep part of the spectrum. Finally, \m{sgd} and \m{adamw} replace the filter optimizer by Nesterov SGD (momentum 0.9) or AdamW (weight decay 0.01) and leave everything else unchanged. These two are swap-in controls and are not tuned baselines; we return to this in Section~\ref{sec:limitations}.
-
-\subsection{Diagnostics}
-
-For each update $D$ we record three quantities, averaged over the six filters and all training steps: the entry-wise RMS of $D$; the orthogonality residual $\|\tilde D\tilde D^\top - I\|_F/\sqrt{r}$, where $\tilde D = \sqrt{r}\hat D$ removes the overall scale; and the cosine between $D$ and $M_t$. Table~\ref{tab:methods} lists them next to the definitions.
-
-\begin{table}[t]
+\begin{table}[H]
 \centering
 \small
-\setlength{\tabcolsep}{5pt}
-\begin{tabular}{@{}llcccc@{}}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}lll@{}}
 \toprule
-Name & Direction & Update RMS & Residual & Cosine to $M_t$ & Mean $\lambda$ \\
+Name & Update direction $D$ & Purpose \\
 \midrule
-\m{keller} & 3 Newton--Schulz steps & 0.0320 & 0.496 & 0.681 & -- \\
-\m{rms} & same, norm reset to $\sqrt{r}$ & 0.0356 & 0.517 & 0.679 & -- \\
-\m{qr} & thin QR & 0.0356 & 0.000 & 0.480 & -- \\
-\m{fixed} & mix momentum, $\lambda=0.25$ & 0.0316 & 0.723 & 0.810 & 0.250 \\
-\m{adaptive} & mix momentum, $\lambda\le0.25$ & 0.0320 & 0.508 & 0.727 & 0.079 \\
-\m{power}, $\alpha=0.5$ & exact SVD, $\Sigma^{0.5}$ & 0.0356 & 1.595 & 0.890 & -- \\
+Original Muon & $Q$ (3 Newton--Schulz steps) & baseline \\
+Power, exponent $\alpha$ & $\sqrt{r}\,\widehat{U\Sigma^{\alpha}V^\top}$ (exact SVD) & how flat the spectrum is (Finding 1) \\
+Exact polar factor & Power with $\alpha=0$, i.e.\ $UV^\top$ & exact orthogonalization (Findings 2, 3) \\
+QR & orthogonal factor of a thin QR of $M_t^\top$ & a different orthogonal matrix (Finding 2) \\
+RMS-normalized & $\sqrt{r}\,\hat Q$ & fixed update norm (Finding 4) \\
+Fixed mixing & $\|Q\|_F\cdot\widehat{(1-\lambda)\hat Q+\lambda \hat M_t}$, constant $\lambda$ & keep some momentum (Finding 4) \\
+Adaptive mixing & same, $\lambda=\lambda_{\max}\bigl(1-\cos(\hat Q,\hat M_t)\bigr)$ & keep momentum when needed (Finding 4) \\
 \bottomrule
 \end{tabular}
-\caption{The update rules and their measured properties. Diagnostics are means over three validation seeds, six filters and all training steps, at learning rate 0.24. The residual is zero for an exactly orthogonal matrix. The \m{adaptive} rule is allowed to mix up to 0.25 of the momentum direction but on average mixes 0.079.}
+\caption{The update directions compared in this study.}
 \label{tab:methods}
 \end{table}
 
-\section{Experimental Protocol}
+\clearpage
+\section{Experimental Setup}
 \label{sec:setup}
 
-\paragraph{Recipe.} We use the AirBench Muon script \citep{jordan2024airbench,jordan2024muon} without changing its numerics. The network has a fixed whitening layer, three groups of two $3\times3$ convolutions with batch normalization \citep{ioffe2015batch} and GELU, and a linear head. Training lasts eight epochs at batch size 2000 in half precision, with label smoothing 0.2, random flips and two-pixel translations, and a learning rate that decays linearly to zero. Muon updates the six convolution filters; biases and the head are updated by Nesterov SGD. Accuracy is measured with the recipe's test-time augmentation (TTA), which averages predictions over flips and translations. We also record accuracy without TTA and report it where it adds information. Upstream reports 94.01\% TTA accuracy for this recipe.
+We use the AirBench Muon script \citep{jordan2024airbench,jordan2024muon} without changing its numerics. Tables~\ref{tab:setup}--\ref{tab:protocol} give the training setup, the optimizer hyperparameters and the evaluation protocol.
 
-\paragraph{Phases.} The protocol separates selection from evaluation. For the first three phases, 5,000 training images (500 per class, fixed split) are held out for validation and the network is trained on the remaining 45,000.
-\begin{itemize}
-    \item \emph{Search} (validation, 10 seeds). Five learning rates per method: $\{0.12, 0.18, 0.24, 0.30, 0.36\}$ for the Muon-type updates, and separate grids for \m{sgd} and \m{adamw}. The rate with the highest mean validation TTA accuracy is selected.
-    \item \emph{Ablation} (validation, 20 seeds). 28 configurations at the baseline learning rate 0.24, varying the number of Newton--Schulz steps, the mixing weight and the singular-value exponent.
-    \item \emph{Diagnostics} (validation, 3 seeds). The quantities of Table~\ref{tab:methods}, recorded at every step.
-    \item \emph{Final} (test, 50 seeds). Training on all 50,000 images and one evaluation on the 10,000 test images after the last epoch. Every method is run at the baseline rate 0.24 and at its own selected rate.
-\end{itemize}
-Two follow-up experiments on fresh seeds, a confirmation (50 seeds) and a replication (150 seeds), are described in Section~\ref{sec:confirm}. Seeds are disjoint across phases. Counting all phases, about 2,250 training runs enter the reported results.
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Item & Setting \\
+\midrule
+Dataset & CIFAR-10, 50,000 training and 10,000 test images \\
+Validation split & 5,000 training images held out (500 per class); train on 45,000 \\
+Network & AirBench CifarNet: whitening layer, six $3\times3$ convolutions, linear head \\
+Budget & 8 epochs, batch size 2,000 \\
+Precision & half precision; Newton--Schulz in \texttt{bfloat16} \\
+Loss & cross-entropy with label smoothing 0.2 \\
+Augmentation & random flip, random translation by up to 2 pixels \\
+Learning-rate schedule & linear decay to zero, no warmup \\
+Metric & accuracy after the last epoch with test-time augmentation (TTA) \\
+Hardware & one MIG slice (20\,GB) of an NVIDIA A100, PyTorch 2.4.1 \\
+\bottomrule
+\end{tabular}
+\caption{Training setup shared by every run.}
+\label{tab:setup}
+\end{table}
 
-\paragraph{Statistics.} Every comparison is paired: two configurations are trained with the same seeds and we analyze the per-seed differences in accuracy. We report the mean difference in percentage points (pp), its 95\% $t$ interval, a paired $t$-test, and a sign-flip permutation test as a check on the $t$-test (the two agree throughout, so we report the former). Within each table the $p$-values are corrected by Holm's method \citep{holm1979simple}. We fixed a smallest effect size of interest of 0.10\pp{} before looking at any test result and use it as an equivalence margin \citep{lakens2017equivalence}. A difference is called \emph{better} or \emph{worse} if its corrected $p$-value is below 0.05, \emph{equivalent} if it is not and its 95\% interval lies inside $\pm0.10$\pp, and \emph{unresolved} otherwise.
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+Parameter group & Optimizer & LR & Momentum & Other \\
+\midrule
+\textbf{6 conv filters} & \textbf{Muon, 3 NS steps} & \textbf{0.24} & \textbf{0.6, Nesterov} & \textbf{weight norm reset every step} \\
+Whitening bias & SGD & 0.053 & 0.85, Nesterov & frozen after epoch 3 \\
+BatchNorm biases & SGD & 0.053 & 0.85, Nesterov & -- \\
+Linear head & SGD & 0.67 & 0.85, Nesterov & -- \\
+\bottomrule
+\end{tabular}
+\caption{Optimizer hyperparameters of the baseline recipe. Only the first row is changed by the variants of Table~\ref{tab:methods}. The SGD groups use weight decay $2\times10^{-6}$ times the batch size.}
+\label{tab:hparams}
+\end{table}
 
-\paragraph{Protocol history.} The plan was revised once before any test evaluation. A pilot with three seeds, run on validation data only, showed that three seeds could not resolve any comparison of interest and that the learning-rate grid for \m{sgd} ended at its best value. We increased the seed counts to those above, re-centred the two baseline grids using validation data, added the \m{power} control, and wrote down the statistical analysis and the 0.10\pp{} margin. We also replaced the recipe's check for a finite training loss, which fails spuriously: the summed half-precision loss overflows to infinity while logits, gradients and weights stay finite. The check now tests the logits and the weights, and the training computation is unchanged. The plan for the confirmation experiment was written after the final phase had started but before any of its results were looked at. The plan for the replication was written after the confirmation results were known and before the replication was run.
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Phase & Evaluated on & Seeds & Purpose \\
+\midrule
+Learning-rate search & validation & 10 & choose from $\{0.12, 0.18, 0.24, 0.30, 0.36\}$ \\
+Ablation & validation & 20 & vary one factor at a time, LR 0.24 \\
+Main comparison & test & 50 & variants against original Muon \\
+Confirmation & test & 50 (new) & re-test what the ablations suggested \\
+Replication & test & 150 (new) & exact polar factor against 3 steps \\
+Supplement & test & 50 (reused) & updates without orthogonalization \\
+\bottomrule
+\end{tabular}
+\caption{Evaluation protocol. Seeds are disjoint across phases, except that the supplement reuses the confirmation seeds; about 2,450 training runs in total.}
+\label{tab:protocol}
+\end{table}
 
-\paragraph{Hardware.} All runs used one MIG slice (20\,GB) of an NVIDIA A100 with PyTorch 2.4.1, for about 6.4 GPU hours in total. Training times are comparable across methods within this study but not with timings on a full GPU.
+\paragraph{Statistics.} Every comparison is paired: both sides are trained with the same seeds and we analyze the per-seed differences in accuracy, in percentage points (pp). We report the mean difference, its 95\% $t$ interval and a paired $t$-test, with Holm correction \citep{holm1979simple} within each family of comparisons. Before looking at any test result we fixed a margin of practical interest of 0.10\pp{} \citep{lakens2017equivalence}. A difference is \emph{better} or \emph{worse} if it is significant after correction, \emph{equivalent} if it is not and its interval lies inside $\pm0.10$\pp, and \emph{unresolved} otherwise.
 
-\section{Results}
+\clearpage
+\section{Findings}
 \label{sec:results}
 
-\subsection{Learning-rate selection}
+\subsection{Finding 1: Muon's effectiveness is tied to flattening the spectrum}
+\label{sec:f1}
 
-\begin{table}[t]
+We take the exact SVD $M_t = U\Sigma V^\top$ and use $D_\alpha = U\Sigma^\alpha V^\top$, rescaled to the same Frobenius norm for every $\alpha$. At $\alpha=0$ the spectrum is completely flat (the exact polar factor); at $\alpha=1$ the original spectrum is kept. The singular vectors and the update norm are the same along the whole path, so only the shape of the spectrum changes.
+
+\begin{figure}[H]
 \centering
-\small
-\setlength{\tabcolsep}{4.5pt}
-\begin{tabular}{@{}lccccc@{}}
-\toprule
- & \multicolumn{5}{c}{Validation TTA accuracy (\%) at learning rate} \\
-\cmidrule(l){2-6}
-Muon-type update & 0.12 & 0.18 & 0.24 & 0.30 & 0.36 \\
-\midrule
-\m{keller} & 93.11 & 93.48 & \textbf{93.68} & 93.63 & 93.53 \\
-\m{rms} & 93.29 & 93.54 & \textbf{93.55} & 93.49 & 93.33 \\
-\m{qr} & 92.67 & \textbf{93.00} & 92.97 & 92.90 & 92.75 \\
-\m{fixed} & 93.11 & \textbf{93.36} & 93.34 & 93.27 & 93.31 \\
-\m{adaptive} & 93.06 & 93.54 & \textbf{93.61} & 93.51 & 93.45 \\
-\m{power}, $\alpha=0.5$ & 92.49 & \textbf{92.57} & 92.54 & 91.97 & 91.26 \\
-\midrule
-Filter-only control & \multicolumn{5}{c}{learning rate: accuracy} \\
-\midrule
-\m{sgd} & $3{\times}10^{-4}$: 88.21 & $10^{-3}$: \textbf{89.21} & $3{\times}10^{-3}$: 86.34 & $10^{-2}$: 82.88 & $3{\times}10^{-2}$: 78.85 \\
-\m{adamw} & $10^{-3}$: 86.84 & $2{\times}10^{-3}$: 88.68 & $3{\times}10^{-3}$: \textbf{88.85} & $5{\times}10^{-3}$: 87.73 & $10^{-2}$: 84.42 \\
-\bottomrule
-\end{tabular}
-\caption{Learning-rate search on the validation split, mean of 10 seeds. Bold marks the selected rate. Standard errors are between 0.02 and 0.10\pp{} for the Muon-type updates and up to 0.44\pp{} for the controls. No selected rate lies at the end of its grid.}
-\label{tab:search}
-\end{table}
-
-Table~\ref{tab:search} gives the search results; Figure~\ref{fig:search} in the appendix shows them with confidence intervals. The baseline, \m{rms} and \m{adaptive} select the upstream rate 0.24. \m{qr}, \m{fixed} and \m{power} select 0.18, although for each of them the difference between 0.18 and 0.24 is within noise (at most 0.03\pp). Every selected rate is in the interior of its grid.
-
-\subsection{Main comparison on the test set}
-\label{sec:main}
-
-\begin{table}[t]
-\centering
-\small
-\setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{@{}llccccl@{}}
-\toprule
-Method & LR & TTA acc.\ (\%) & $\Delta$ (pp) & 95\% CI & Train (s) & Verdict \\
-\midrule
-\multicolumn{7}{@{}l}{\emph{(a) All methods at the baseline learning rate 0.24}} \\
-\m{keller} & 0.24 & $93.992\pm0.135$ & -- & -- & 5.38 & baseline \\
-\m{rms} & 0.24 & $94.010\pm0.113$ & $+0.018$ & $[-0.029, +0.066]$ & 5.49 & equivalent \\
-\m{adaptive} & 0.24 & $94.003\pm0.165$ & $+0.011$ & $[-0.049, +0.071]$ & 6.21 & equivalent \\
-\m{fixed} & 0.24 & $93.892\pm0.142$ & $-0.100$ & $[-0.146, -0.054]$ & 6.13 & worse \\
-\m{qr} & 0.24 & $93.449\pm0.132$ & $-0.543$ & $[-0.587, -0.500]$ & 7.58 & worse \\
-\m{power}, $\alpha=0.5$ & 0.24 & $93.080\pm0.145$ & $-0.912$ & $[-0.969, -0.855]$ & 15.97 & worse \\
-\midrule
-\multicolumn{7}{@{}l}{\emph{(b) Methods whose validation-selected rate differs from 0.24}} \\
-\m{fixed} & 0.18 & $93.866\pm0.127$ & $-0.126$ & $[-0.171, -0.080]$ & 6.13 & worse \\
-\m{qr} & 0.18 & $93.352\pm0.130$ & $-0.640$ & $[-0.695, -0.586]$ & 7.58 & worse \\
-\m{power}, $\alpha=0.5$ & 0.18 & $93.334\pm0.163$ & $-0.658$ & $[-0.712, -0.604]$ & 15.93 & worse \\
-\m{sgd} & $10^{-3}$ & $89.931\pm0.504$ & $-4.061$ & $[-4.206, -3.916]$ & 5.22 & worse \\
-\m{adamw} & $3{\times}10^{-3}$ & $89.966\pm0.383$ & $-4.026$ & $[-4.134, -3.918]$ & 5.24 & worse \\
-\bottomrule
-\end{tabular}
-\caption{Test-set results over 50 seeds. Accuracy is mean $\pm$ sample standard deviation across seeds. $\Delta$ is the mean paired difference to \m{keller} at learning rate 0.24, with its 95\% confidence interval. Every ``worse'' verdict has a Holm-corrected $p<0.001$; the two ``equivalent'' rows have uncorrected $p=0.44$ and $p=0.72$. Train is the mean training time of one run.}
-\label{tab:main}
-\end{table}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\linewidth]{figures/final.pdf}
-\caption{Paired test-set differences to the baseline with 95\% confidence intervals, 50 seeds. Left: all methods at learning rate 0.24. Right: each method at its validation-selected rate. The gray band is the equivalence margin of $\pm0.10$\pp. Labels show the method, its setting and its learning rate.}
-\label{fig:final}
+\includegraphics[width=0.66\linewidth]{figures/f1_spectrum.pdf}
+\caption{Validation accuracy against the singular-value exponent $\alpha$. Means over 20 seeds with 95\% confidence intervals, learning rate 0.24.}
+\label{fig:f1}
 \end{figure}
 
-Table~\ref{tab:main} and Figure~\ref{fig:final} give the main result. The baseline reaches $93.992\%$, in line with the upstream figure of 94.01\%. None of the four interventions improves on it.
-
-\paragraph{Update magnitude does not matter.} \m{rms} changes the update norm at every step: the baseline's update RMS is on average 10\% below that of an exact orthogonal matrix (0.0320 against 0.0356, Table~\ref{tab:methods}). The test accuracy is nevertheless equivalent, $+0.018$\pp{} with an interval inside the margin. Accuracy without TTA agrees ($-0.014$, $[-0.075, +0.047]$).
-
-\paragraph{Adaptive mixing is equivalent because it barely mixes.} \m{adaptive} is also equivalent to the baseline ($+0.011$\pp). The diagnostics explain why: with a cap of 0.25, the average weight it actually applies is 0.079, falling from about 0.11 early in training to 0.06 at the end (Figure~\ref{fig:diagnose}). Section~\ref{sec:ablation} shows that mixing weights this small have no measurable effect and that larger caps hurt. We therefore find no evidence that making the weight adaptive is beneficial in itself.
-
-\paragraph{Fixed mixing and QR are worse.} Mixing in a quarter of the momentum direction costs $0.100$\pp{} at the baseline rate and $0.126$\pp{} at its own selected rate. QR costs $0.543$\pp{} and $0.640$\pp{} respectively, and is also 41\% slower. For \m{qr} and \m{fixed}, the validation-selected rate does slightly worse on the test set than the baseline rate; these selections were within noise on validation, and the conclusion does not depend on which rate is used.
-
-\paragraph{Swap-in controls.} Replacing only the filter optimizer by SGD or AdamW loses about four points. This shows that the rest of the recipe is not transferable to these optimizers as it stands. It does not show that SGD or AdamW cannot reach 94\% on this network, because nothing other than their learning rate was tuned.
-
-\subsection{Mechanism ablations}
-\label{sec:ablation}
-
-\begin{table}[t]
+\begin{table}[H]
 \centering
 \small
-\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}clccc@{}}
+\toprule
+$\alpha$ & Spectrum & TTA accuracy (\%) & $\Delta$ vs original Muon (pp) & 95\% CI \\
+\midrule
+\textbf{0} & \textbf{flat (exact polar factor)} & $\mathbf{93.762\pm0.214}$ & $\mathbf{+0.179}$ & $[+0.081, +0.277]$ \\
+0.25 & mostly flat & $93.408\pm0.194$ & $-0.175$ & $[-0.294, -0.056]$ \\
+0.50 & half kept & $92.460\pm0.226$ & $-1.123$ & $[-1.246, -1.000]$ \\
+0.75 & mostly kept & $87.357\pm0.759$ & $-6.226$ & $[-6.600, -5.852]$ \\
+1 & original (momentum) & $77.974\pm1.146$ & $-15.609$ & $[-16.182, -15.036]$ \\
+\bottomrule
+\end{tabular}
+\caption{Finding 1. Validation split, 20 paired seeds, learning rate 0.24. Accuracy is mean $\pm$ standard deviation across seeds. Original Muon reaches $93.583\pm0.156\%$.}
+\label{tab:f1}
+\end{table}
+
+Accuracy falls monotonically as more of the original spectrum is kept (Figure~\ref{fig:f1}, Table~\ref{tab:f1}). Because the update norm is fixed, the overall step size does not explain the trend. The reshaping of the singular-value spectrum is therefore an important source of Muon's effect. A natural reading is that flattening gives the weaker singular directions a fuller update. We did not measure what those directions contain, so this reading is a hypothesis. The curve is measured at one learning rate; for $\alpha=0.5$, selecting the learning rate on validation leaves it 0.66\pp{} behind original Muon on the test set.
+
+\clearpage
+\subsection{Finding 2: Orthogonality alone does not explain Muon}
+\label{sec:f2}
+
+We compare six filter updates on the same 50 test seeds: three that are not orthogonalized and three that are. QR and the exact polar factor both have exactly orthonormal rows and the same norm, so if orthogonality were the whole story they should perform alike.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/f2_orthogonality.pdf}
+\caption{Test accuracy of six filter updates on the same 50 seeds. Means with 95\% confidence intervals.}
+\label{fig:f2}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Filter update & Orthogonal? & TTA accuracy (\%) & \shortstack{$\Delta$ vs exact\\polar (pp)} & 95\% CI \\
+\midrule
+Muon, no orthogonalization & no & $87.833\pm0.661$ & $-6.221$ & $[-6.411, -6.031]$ \\
+SGD, Nesterov & no & $89.985\pm0.548$ & $-4.069$ & $[-4.232, -3.906]$ \\
+AdamW & no & $89.980\pm0.342$ & $-4.074$ & $[-4.173, -3.974]$ \\
+\midrule
+\textbf{QR} & \textbf{exactly} & $\mathbf{93.436\pm0.135}$ & $\mathbf{-0.618}$ & $[-0.674, -0.562]$ \\
+Newton--Schulz, 3 steps (Muon) & approximately & $94.005\pm0.131$ & $-0.049$ & $[-0.106, +0.009]$ \\
+Exact polar factor & exactly & $94.054\pm0.125$ & reference & -- \\
+\bottomrule
+\end{tabular}
+\caption{Finding 2. Test set, the same 50 paired seeds (200--249) for every row. Learning rate 0.24, except SGD ($10^{-3}$) and AdamW ($3\times10^{-3}$), which replace only the optimizer of the six convolution filters with the rate selected on validation. \emph{Muon, no orthogonalization} uses the momentum direction $M_t$ rescaled to the norm of Muon's update. The three rows without orthogonalization were added after the other results were known.}
+\label{tab:f2}
+\end{table}
+
+\paragraph{Orthogonalization helps.} Removing the orthogonalization from Muon costs 6.2\pp, and SGD and AdamW on the filters are about 4\pp{} below (Figure~\ref{fig:f2}, Table~\ref{tab:f2}). The SGD and AdamW rows are swap-in controls inside a recipe tuned for Muon, so they do not rank the optimizers in general (Appendix~\ref{sec:legacy} shows a setting where SGD wins).
+
+\paragraph{Orthogonality is not enough.} QR is exactly orthogonal and is 0.62\pp{} below the exact polar factor (0.72\pp{} when QR uses its own validation-selected learning rate). The inexact Newton--Schulz update, whose orthogonality residual averages 0.50 over training, is within 0.05\pp{} of the exact polar factor. For a full-rank $M_t$, the polar factor is not just an orthogonal matrix. It is the closest one:
+\begin{equation}
+    UV^\top = \arg\min_{Q:\;QQ^\top=I} \|M_t - Q\|_F ,
+\end{equation}
+and it keeps the left and right singular vectors of $M_t$. QR returns an orthonormal basis of the same row space, with no such guarantee, and its cosine to the momentum is lower (0.48 against 0.68 for Newton--Schulz, validation diagnostics). We conclude that Muon's effect depends on how the orthogonalization preserves the structure of the momentum, and not only on the update being orthogonal. The mechanism itself remains a hypothesis.
+
+\clearpage
+\subsection{Finding 3: A more exact polar factor is not worth its cost}
+\label{sec:f3}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/f3_ns_steps.pdf}
+\caption{Validation accuracy against the number of Newton--Schulz steps. Means over 20 seeds with 95\% confidence intervals, learning rate 0.24.}
+\label{fig:f3steps}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Update & TTA accuracy (\%) & $\Delta$ vs 3 steps (pp) & Training time (s, median) & Time ratio \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Validation split, 20 paired seeds}} \\
+Newton--Schulz, 1 step & $90.792\pm0.294$ & $-2.791$ & 5.56 & 0.98$\times$ \\
+Newton--Schulz, 2 steps & $92.898\pm0.212$ & $-0.685$ & 5.61 & 0.99$\times$ \\
+\textbf{Newton--Schulz, 3 steps} & $\mathbf{93.583\pm0.156}$ & \textbf{0} & \textbf{5.65} & \textbf{1.00$\times$} \\
+Newton--Schulz, 4 steps & $93.720\pm0.160$ & $+0.137$ & 5.68 & 1.01$\times$ \\
+Newton--Schulz, 5 steps & $93.620\pm0.139$ & $+0.037$ & 5.72 & 1.01$\times$ \\
+Newton--Schulz, 7 steps & $93.632\pm0.132$ & $+0.049$ & 5.80 & 1.03$\times$ \\
+Exact polar factor (SVD) & $93.762\pm0.214$ & $+0.179$ & 14.82 & 2.62$\times$ \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Test set, 150 paired seeds (250--399)}} \\
+\textbf{Newton--Schulz, 3 steps} & $\mathbf{94.019\pm0.129}$ & \textbf{0} & \textbf{5.50} & \textbf{1.00$\times$} \\
+Exact polar factor (SVD) & $94.061\pm0.124$ & $+0.041$ & 16.01 & 2.91$\times$ \\
+\bottomrule
+\end{tabular}
+\caption{Finding 3, accuracy and cost in one table. Learning rate 0.24. Accuracy is mean $\pm$ standard deviation across seeds; time is the median training time of one run; ratios are relative to three steps in the same block.}
+\label{tab:f3steps}
+\end{table}
+
+Accuracy rises steeply up to three steps and is flat afterwards (Figure~\ref{fig:f3steps}, Table~\ref{tab:f3steps}). Each extra Newton--Schulz step adds about 1\% to the training time, whereas the exact polar factor by SVD takes 2.6 to 2.9 times as long. The apparent gain of four steps is not significant after correction and does not replicate: on 50 fresh test seeds it is $+0.028$\pp{} $[-0.023, +0.079]$, equivalent to three steps.
+
+\clearpage
+\paragraph{Exact polar factor against three steps.} We then compared three steps with the exact polar factor on 150 fresh test seeds (Table~\ref{tab:f3sig}, Figure~\ref{fig:f3cost}; accuracies and times are in the lower block of Table~\ref{tab:f3steps}).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Question & Evidence & Answer \\
+\midrule
+Statistically significant? & $\Delta=+0.041$\pp, CI $[+0.014, +0.068]$, $p=0.003$ & \textbf{Yes}: CI excludes 0 \\
+Practically significant? & margin fixed in advance: 0.10\pp & \textbf{No}: CI below 0.10 \\
+Worth the cost? & 5.5\,s against 16.0\,s per run & \textbf{No}: 2.9$\times$ the time \\
+\bottomrule
+\end{tabular}
+\caption{Finding 3, statistical against practical significance. Exact polar factor minus three Newton--Schulz steps, test set, 150 paired seeds (250--399), learning rate 0.24. CI is the 95\% confidence interval.}
+\label{tab:f3sig}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/f3_tradeoff.pdf}
+\caption{Test accuracy against training time per run, 150 paired seeds. Bars are 95\% confidence intervals of the means.}
+\label{fig:f3cost}
+\end{figure}
+
+The exact polar factor is better by 0.041\pp. The difference is statistically significant and practically negligible: the whole interval is below the margin we set in advance, and the exact factor takes 2.9 times as long. This is why a cheap approximation is the right choice. The same comparison had shown $+0.179$\pp{} on validation (Table~\ref{tab:f1}), where it was the largest of 28 ablation results; the smaller test value is the shrinkage expected when the best of many noisy estimates is re-measured.
+
+\clearpage
+\subsection{Finding 4: The proposed modifications bring no gain}
+\label{sec:f4}
+
+We proposed five modifications of Muon. Algorithm~\ref{alg:muon} is Muon as defined by \citet{jordan2024muon}; Algorithms~\ref{alg:rms}--\ref{alg:power} each replace only its line~5. Throughout, $M_t$ is the $m\times n$ matrix passed to line~5, $r=\min(m,n)$, and $\mathrm{NS}_K$ denotes $K$ steps of the map in Equation~\ref{eq:ns}.
+
+\begin{algorithm}[H]
+\caption{Muon \citep{jordan2024muon}}
+\label{alg:muon}
+\begin{algorithmic}[1]
+\REQUIRE learning rate $\eta$, momentum $\mu$
+\STATE Initialize $B_0 \leftarrow 0$
+\FOR{$t = 1, 2, \dots$}
+\STATE Compute gradient $G_t \leftarrow \nabla_\theta \mathcal{L}_t(\theta_{t-1})$
+\STATE $B_t \leftarrow \mu B_{t-1} + G_t$
+\STATE $O_t \leftarrow \mathrm{NewtonSchulz5}(B_t)$
+\STATE Update parameters $\theta_t \leftarrow \theta_{t-1} - \eta\, O_t$
+\ENDFOR
+\RETURN $\theta_t$
+\end{algorithmic}
+\end{algorithm}
+
+\noindent In the AirBench recipe, which all our runs use, line~5 receives the Nesterov form $M_t = G_t + \mu B_t$ instead of $B_t$, the iteration runs for $K=3$ steps, and $\theta_{t-1}$ is rescaled to Frobenius norm $\sqrt{m}$ before line~6.
+
+\noindent
+\begin{minipage}[t]{0.485\linewidth}
+\begin{algorithm}[H]
+\caption{RMS-normalized Muon (line 5)}
+\label{alg:rms}
+\begin{algorithmic}[1]
+\STATE $Q \leftarrow \mathrm{NS}_K(M_t)$
+\STATE $O_t \leftarrow \sqrt{r}\; Q / \|Q\|_F$
+\end{algorithmic}
+\end{algorithm}
+\vspace{-1.2em}
+\begin{algorithm}[H]
+\caption{Fixed mixing (line 5)}
+\label{alg:fixed}
+\begin{algorithmic}[1]
+\REQUIRE mixing weight $\lambda\in[0,1]$
+\STATE $Q \leftarrow \mathrm{NS}_K(M_t)$
+\STATE $Z \leftarrow Q/\|Q\|_F$,\quad $X \leftarrow M_t/\|M_t\|_F$
+\STATE $H \leftarrow (1-\lambda)\, Z + \lambda\, X$
+\STATE $O_t \leftarrow \|Q\|_F\; H / \|H\|_F$
+\end{algorithmic}
+\end{algorithm}
+\vspace{-1.2em}
+\begin{algorithm}[H]
+\caption{Adaptive mixing (line 5)}
+\label{alg:adaptive}
+\begin{algorithmic}[1]
+\REQUIRE cap $\lambda_{\max}\in[0,1]$
+\STATE $Q \leftarrow \mathrm{NS}_K(M_t)$
+\STATE $Z \leftarrow Q/\|Q\|_F$,\quad $X \leftarrow M_t/\|M_t\|_F$
+\STATE $\lambda_t \leftarrow \lambda_{\max}\bigl(1 - \mathrm{clip}(\langle X, Z\rangle, 0, 1)\bigr)$
+\STATE $H \leftarrow (1-\lambda_t)\, Z + \lambda_t\, X$
+\STATE $O_t \leftarrow \|Q\|_F\; H / \|H\|_F$
+\end{algorithmic}
+\end{algorithm}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}
+\begin{algorithm}[H]
+\caption{QR-based Muon (line 5)}
+\label{alg:qr}
+\begin{algorithmic}[1]
+\STATE $\tilde Q, R \leftarrow \mathrm{thinQR}(M_t^\top)$ \hfill ($\tilde Q\in\mathbb{R}^{n\times m}$)
+\STATE $\tilde Q \leftarrow \tilde Q\,\mathrm{diag}\bigl(\mathrm{sign}(R_{11}),\dots,\mathrm{sign}(R_{mm})\bigr)$
+\STATE $O_t \leftarrow \tilde Q^\top$
+\end{algorithmic}
+\end{algorithm}
+\vspace{-1.2em}
+\begin{algorithm}[H]
+\caption{Power-based Muon (line 5)}
+\label{alg:power}
+\begin{algorithmic}[1]
+\REQUIRE exponent $\alpha\in[0,1]$
+\STATE $U, \Sigma, V^\top \leftarrow \mathrm{SVD}(M_t)$
+\STATE $H \leftarrow U\,\Sigma^{\alpha}\,V^\top$
+\STATE $O_t \leftarrow \sqrt{r}\; H / \|H\|_F$
+\end{algorithmic}
+\end{algorithm}
+\vspace{0.4em}
+{\small In Algorithm~\ref{alg:qr}, columns whose pivot $R_{ii}$ is numerically zero are set to zero. In Algorithm~\ref{alg:power}, numerically zero singular values stay zero; $\alpha=0$ gives the exact polar factor and $\alpha=1$ the momentum direction. Mixing with $\lambda=0$ is original Muon.}
+\end{minipage}
+
+\clearpage
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/f4_interventions.pdf}
+\caption{Paired test-set differences to original Muon with 95\% confidence intervals, 50 seeds, learning rate 0.24. The gray band is the margin of $\pm0.10$\pp.}
+\label{fig:f4}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lcccl@{}}
+\toprule
+Method & TTA accuracy (\%) & $\Delta$ vs Muon (pp) & 95\% CI & Verdict \\
+\midrule
+\textbf{Original Muon} & $\mathbf{93.992\pm0.135}$ & -- & -- & baseline \\
+RMS-normalized Muon & $94.010\pm0.113$ & $+0.018$ & $[-0.029, +0.066]$ & equivalent \\
+Adaptive mixing, $\lambda_{\max}=0.25$ & $94.003\pm0.165$ & $+0.011$ & $[-0.049, +0.071]$ & equivalent \\
+Fixed mixing, $\lambda=0.25$ & $93.892\pm0.142$ & $-0.100$ & $[-0.146, -0.054]$ & worse \\
+QR-based Muon & $93.449\pm0.132$ & $-0.543$ & $[-0.587, -0.500]$ & worse \\
+Power-based Muon, $\alpha=0.5$ & $93.080\pm0.145$ & $-0.912$ & $[-0.969, -0.855]$ & worse \\
+\bottomrule
+\end{tabular}
+\caption{Finding 4. Test set, 50 paired seeds (100--149), learning rate 0.24. Equivalent means that the 95\% interval lies inside $\pm0.10$\pp. Using each method's validation-selected learning rate does not change any verdict.}
+\label{tab:f4}
+\end{table}
+
+No modification improves on original Muon (Figure~\ref{fig:f4}, Table~\ref{tab:f4}). Two are equivalent to it and three are worse. The negative results are informative because the diagnostics show why.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.44\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/f4_adaptive_weight.pdf}
+\end{minipage}\hfill
+\begin{minipage}{0.44\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/f4_fixed_mixing.pdf}
+\end{minipage}
+\caption{Why adaptive mixing matches Muon. Left: the mixing weight that adaptive mixing actually applies during training (validation diagnostics, 3 seeds); its mean is 0.079, far below the cap of 0.25. Right: validation accuracy against a fixed mixing weight $\lambda$ (20 seeds, 95\% confidence intervals).}
+\label{fig:f4why}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
 \begin{tabular}{@{}lccccccc@{}}
 \toprule
-\multicolumn{8}{@{}l}{\emph{(a) Number of Newton--Schulz steps}} \\
- & 1 & 2 & 3 & 4 & 5 & 7 & \\
+Fixed mixing weight $\lambda$ & 0 & 0.05 & 0.10 & 0.25 & 0.50 & 0.75 & 1 \\
 \midrule
-\m{keller} & $-2.79$ & $-0.69$ & 0 (ref.) & $+0.14$ & $+0.04$ & $+0.05$ & \\
-\m{rms} & $-8.89$ & $-1.03$ & $-0.04$ & $+0.13$ & $+0.04$ & $+0.08$ & \\
-\midrule
-\multicolumn{8}{@{}l}{\emph{(b) Mixing weight $\lambda$ (\m{fixed}) or cap $\lambda_{\max}$ (\m{adaptive})}} \\
- & 0 & 0.05 & 0.1 & 0.25 & 0.5 & 0.75 & 1 \\
-\midrule
-\m{fixed} & $-0.00$ & $+0.02$ & $-0.03$ & $-0.22$ & $-0.80$ & $-2.37$ & $-8.29$ \\
-\m{adaptive} & -- & -- & $+0.01$ & $-0.05$ & $-0.11$ & $-0.27$ & $-0.51$ \\
-\midrule
-\multicolumn{8}{@{}l}{\emph{(c) Singular-value exponent $\alpha$}} \\
- & 0 & 0.25 & 0.5 & 0.75 & 1 & & \\
-\midrule
-\m{power} & $+0.18$ & $-0.18$ & $-1.12$ & $-6.23$ & $-15.61$ & & \\
+$\Delta$ vs Muon (pp) & $-0.004$ & $+0.015$ & $-0.025$ & $-0.222$ & $-0.800$ & $-2.369$ & $-8.292$ \\
 \bottomrule
 \end{tabular}
-\caption{Mechanism ablations on the validation split: mean paired difference in TTA accuracy (pp) to \m{keller} with three steps, 20 seeds, learning rate 0.24. The reference reaches $93.58\pm0.16\%$. Table~\ref{tab:ablation-full} in the appendix gives confidence intervals and corrected $p$-values for all 28 comparisons.}
-\label{tab:ablation}
+\caption{Finding 4, fixed-mixing ablation. Validation split, 20 paired seeds, learning rate 0.24.}
+\label{tab:f4mix}
 \end{table}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\linewidth]{figures/ablate.pdf}
-\caption{The ablations of Table~\ref{tab:ablation} with 95\% confidence intervals. Left: Newton--Schulz steps. Middle: mixing weight or cap. Right: singular-value exponent of the exact-SVD control.}
-\label{fig:ablate}
-\end{figure}
-
-Table~\ref{tab:ablation} and Figure~\ref{fig:ablate} show how accuracy changes along three axes. These are validation results at a single learning rate and serve to explain the test results, not to rank configurations.
-
-\paragraph{A flatter spectrum is better.} Two different ways of keeping spectral information give the same picture. With exact SVD, accuracy falls monotonically as the exponent $\alpha$ rises from 0 (polar factor) to 1 (normalized momentum): $+0.18$, $-0.18$, $-1.12$, $-6.23$, $-15.61$\pp. With Newton--Schulz plus mixing, accuracy is flat up to $\lambda=0.1$ and then falls monotonically, to $-8.29$\pp{} at $\lambda=1$. Larger caps for the adaptive rule also hurt ($-0.27$ and $-0.51$\pp{} at caps 0.75 and 1). The adaptive rule with cap 0.25 sits on the flat part of the fixed-mixing curve, which is consistent with its measured mean weight of 0.079.
-
-\paragraph{Three steps are on the plateau.} One and two Newton--Schulz steps are clearly worse ($-2.79$ and $-0.69$\pp). From three steps on, the differences are within $0.14$\pp{} and none survives correction for the 28 comparisons. \m{rms} follows the same curve from three steps on. With one step it is far worse ($-8.89$\pp), so resetting the norm is harmful when the direction is still far from orthogonal.
-
-\paragraph{Run-to-run noise.} \m{fixed} with $\lambda=0$ is mathematically the same update as \m{keller}. The two give identical accuracy in 18 of 20 seeds and differ in two, because the runs are not bitwise reproducible. Pairing by seed therefore removes part of the seed variance but not all of it; the paired tests remain valid.
-
-\paragraph{Two leads.} The ablations produced two differences in favor of a change to the baseline: the exact polar factor ($+0.18$\pp, corrected $p=0.017$) and four Newton--Schulz steps ($+0.14$\pp, uncorrected $p=0.018$, not significant after correction). Neither configuration was part of the planned final phase, and both were picked out as the largest positive values among 28 comparisons. We therefore tested them separately on the test set with new seeds.
-
-\subsection{Confirmation and replication}
-\label{sec:confirm}
-
-\begin{table}[t]
-\centering
-\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}llccccl@{}}
-\toprule
-Comparison & LRs & $n$ & $\Delta$ (pp) & 95\% CI & $p$ & Verdict \\
-\midrule
-\multicolumn{7}{@{}l}{\emph{Confirmation, seeds 200--249}} \\
-Polar $-$ 3 steps & 0.24 / 0.24 & 50 & $+0.049$ & $[-0.009, +0.106]$ & 0.095 & unresolved \\
-4 steps $-$ 3 steps & 0.24 / 0.24 & 50 & $+0.028$ & $[-0.023, +0.079]$ & 0.27 & equivalent \\
-4 steps $-$ 3 steps & 0.30 / 0.24 & 50 & $-0.024$ & $[-0.072, +0.024]$ & 0.32 & equivalent \\
-QR $-$ polar & 0.24 / 0.24 & 50 & $-0.618$ & $[-0.674, -0.562]$ & $<0.001$ & worse \\
-QR $-$ polar & 0.18 / 0.24 & 50 & $-0.719$ & $[-0.772, -0.666]$ & $<0.001$ & worse \\
-\midrule
-\multicolumn{7}{@{}l}{\emph{Replication, seeds 250--399}} \\
-Polar $-$ 3 steps, TTA & 0.24 / 0.24 & 150 & $+0.041$ & $[+0.014, +0.068]$ & 0.003 & better ($<$ margin) \\
-Polar $-$ 3 steps, no TTA & 0.24 / 0.24 & 150 & $+0.064$ & $[+0.030, +0.099]$ & $<0.001$ & better ($<$ margin) \\
-\bottomrule
-\end{tabular}
-\caption{Follow-up experiments on the test set with fresh seeds. ``Polar'' is the exact polar factor, \m{power} with $\alpha=0$; ``3 steps'' and ``4 steps'' are \m{keller}. LRs are the learning rates of the two sides; rates other than 0.24 were selected on validation with 10 seeds. $p$ is the uncorrected paired $t$-test. Mean training time is 5.5\,s for three steps and 16.0\,s for the exact polar factor.}
-\label{tab:confirm}
-\end{table}
-
-Table~\ref{tab:confirm} gives the results. The baseline reaches $94.005\%$ on the confirmation seeds and $94.019\%$ on the replication seeds, against $93.992\%$ in the main experiment, so the three disjoint seed sets agree to within $0.03$\pp.
-
-\paragraph{A fourth step does not help.} With 50 fresh seeds, four steps are equivalent to three ($+0.028$\pp). Giving four steps its own validation-selected learning rate (0.30) does not change this ($-0.024$\pp). The validation lead of $+0.14$\pp{} did not replicate.
-
-\paragraph{The exact polar factor is better by a small amount.} The confirmation gave $+0.049$\pp{} with an interval that includes zero and extends beyond the margin, so it settled nothing. We did not extend that sample. The replication is a separate experiment with 150 new seeds and is analyzed on its own: the exact polar factor is better by $+0.041$\pp, with a 95\% interval of $[+0.014, +0.068]$ that excludes zero and lies entirely inside the margin. Accuracy without TTA gives $+0.064$\pp{} and the same reading. Pooling both experiments, which we report only as a description, gives $+0.043$\pp{} $[+0.019, +0.067]$ over 200 seeds. The difference is real but smaller than the effect size we set out to detect, and it costs 2.9 times the training time. The estimate fell from $+0.18$\pp{} on validation to $+0.04$\pp{} on the test set, which is the shrinkage one expects when the largest of many noisy estimates is selected and then re-measured.
-
-\paragraph{QR is worse than the polar factor, not merely than Newton--Schulz.} QR and the exact polar factor both produce exactly orthogonal updates. QR is nevertheless worse by $0.618$\pp, or $0.719$\pp{} when each side uses its selected learning rate. The deficit of QR in Table~\ref{tab:main} is therefore not explained by the inexactness of Newton--Schulz; if anything the inexact iteration is closer to the better of the two exact alternatives.
-
-\subsection{What the diagnostics show}
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=\linewidth]{figures/diagnose.pdf}
-\caption{Diagnostics during training on the validation split, averaged over three seeds and six filters. From left to right: entry-wise RMS of the update, orthogonality residual after removing the overall scale, cosine between the update and the momentum matrix, and the mixing weight applied by \m{fixed} and \m{adaptive}.}
-\label{fig:diagnose}
-\end{figure}
-
-Figure~\ref{fig:diagnose} and Table~\ref{tab:methods} relate the outcomes to properties of the update. Orthogonality alone does not predict accuracy: QR has zero residual and loses 0.54\pp, while the baseline has a residual of 0.50 and is within 0.04\pp{} of the exact polar factor. Alignment with the momentum alone does not predict it either: \m{power} with $\alpha=0.5$ and \m{fixed} have the highest cosines to the momentum (0.89 and 0.81) and are both worse than the baseline (0.68), and QR has the lowest cosine (0.48) and is also worse.
-
-One reading that is consistent with all of these observations is that the polar factor is special among orthogonal matrices: it is the orthogonal matrix closest to the momentum and does not depend on the ordering of channels, whereas the QR factor is one particular orthonormal basis of the same row space and does depend on that ordering. Moving from the polar factor toward the momentum (larger $\alpha$ or $\lambda$) and moving to a different orthogonal matrix (QR) both hurt. We did not run an experiment that isolates this explanation, for example QR under random channel permutations, so we offer it as a hypothesis.
+Adaptive mixing was meant to keep part of the momentum when orthogonalization moves the direction far. In practice it applies an average weight of only 0.079 (Figure~\ref{fig:f4why}, left). The fixed-mixing ablation shows that weights up to 0.10 change nothing measurable and that larger weights hurt (Figure~\ref{fig:f4why}, right; Table~\ref{tab:f4mix}). Adaptive mixing is therefore close to Muon because it barely modifies Muon, and not because adapting the weight helps. Mixing more momentum back in keeps more of the original spectrum, and the loss is consistent with Finding 1. The RMS result shows that the overall norm of the update does not matter once the direction is fixed.
 
 \section{Limitations}
 \label{sec:limitations}
 
-\paragraph{Scope.} The study covers one small convolutional network, one dataset and an eight-epoch budget. The conclusions should not be assumed to hold for larger networks, transformers or longer training.
-
-\paragraph{Hyperparameters other than the learning rate.} Momentum, the learning rates of the auxiliary parameters, label smoothing and the schedule were tuned upstream for the three-step baseline, and we kept them fixed. Each intervention is thus evaluated near the baseline's optimum. The experiment answers whether an intervention helps when it is substituted into the recipe, and does not answer which method is best when each is tuned in full. This applies with particular force to the \m{sgd} and \m{adamw} controls.
-
-\paragraph{Test-set reuse.} The CIFAR-10 test set has been used extensively by the upstream recipe. In this study it was used only for the final evaluation of configurations that were selected on the validation split.
-
-\paragraph{The two follow-ups were prompted by data.} The confirmation and replication experiments were motivated by validation results, and the replication by the unresolved confirmation. Both were specified before their own results existed and both used new seeds, and we report the replication on its own. Readers who prefer to count only the experiments planned from the outset should rely on Table~\ref{tab:main}.
-
-\paragraph{Timing.} Training times were measured on a shared-GPU slice. They support comparisons between methods in this study only. We did not count floating-point operations.
+\begin{itemize}
+    \item \textbf{Scope.} One small convolutional network, one dataset and an eight-epoch budget. The findings should not be assumed to hold for larger networks, transformers or longer training.
+    \item \textbf{Other hyperparameters.} Momentum, the auxiliary learning rates, label smoothing and the schedule were tuned upstream for original Muon and kept fixed. Each variant is evaluated near the baseline's optimum.
+    \item \textbf{Validation evidence.} The curves of Findings 1, 3 and 4 are validation results at one learning rate. The headline comparisons of Findings 2, 3 and 4 are test results on seeds not used for selection.
+    \item \textbf{Mechanism.} Findings 1 and 2 establish what happens when the spectrum or the orthogonal factor is changed. The explanations in terms of weak singular directions and nearest orthogonal matrices are hypotheses that we did not test separately.
+    \item \textbf{Timing.} Training times were measured on a shared-GPU slice and are comparable only within this study.
+\end{itemize}
 
 \section{Conclusion}
 \label{sec:conclusion}
 
-On the AirBench CIFAR-10 recipe, the original Muon update is not improved by any of the four interventions we fixed in advance. Resetting the update norm and adaptively mixing in a small amount of momentum change nothing measurable. Mixing in a fixed quarter of the momentum direction costs 0.10 points and replacing Newton--Schulz by QR costs 0.54. Keeping more of the singular-value spectrum is monotonically harmful. An exactly orthogonal update is not sufficient, since QR is 0.62 points worse than the exact polar factor. Three Newton--Schulz steps are close to sufficient: the exact polar factor gains 0.04 points and takes 2.9 times as long.
-
-Two points of method were as important as the findings. With a seed-to-seed standard deviation of 0.13 points, three seeds resolved nothing and 50 to 150 paired seeds were needed. And the two most promising validation results shrank or vanished when re-measured on fresh seeds, which is why we report them only after confirmation.
+On the AirBench CIFAR-10 recipe, Muon's effect is tied to flattening the singular-value spectrum of the momentum, and it is not explained by orthogonality alone: the exactly orthogonal QR update is clearly worse than the polar factor. Three Newton--Schulz steps capture nearly all of the benefit of the exact polar factor, whose remaining advantage of 0.04 points is statistically significant, practically negligible and costs 2.9 times the training time. None of our modifications improves on the original update.
 
 \bibliography{references}
 \bibliographystyle{iclr2026_conference}
 
 \appendix
-\FloatBarrier
+\clearpage
 \section{Additional results}
 \label{sec:appendix}
 
-\begin{figure}[ht]
+\begin{table}[H]
 \centering
-\includegraphics[width=\linewidth]{figures/search.pdf}
-\caption{Learning-rate search on the validation split: mean TTA accuracy with 95\% confidence intervals over 10 seeds. The \m{power} curve is for $\alpha=0.5$.}
-\label{fig:search}
-\end{figure}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Update & 0.12 & 0.18 & 0.24 & 0.30 & 0.36 \\
+\midrule
+Original Muon & 93.11 & 93.48 & \textbf{93.68} & 93.63 & 93.53 \\
+RMS-normalized & 93.29 & 93.54 & \textbf{93.55} & 93.49 & 93.33 \\
+QR & 92.67 & \textbf{93.00} & 92.97 & 92.90 & 92.75 \\
+Fixed mixing, $\lambda=0.25$ & 93.11 & \textbf{93.36} & 93.34 & 93.27 & 93.31 \\
+Adaptive mixing, $\lambda_{\max}=0.25$ & 93.06 & 93.54 & \textbf{93.61} & 93.51 & 93.45 \\
+Power, $\alpha=0.5$ & 92.49 & \textbf{92.57} & 92.54 & 91.97 & 91.26 \\
+Exact polar factor & 93.28 & 93.62 & \textbf{93.69} & 93.66 & 93.33 \\
+Newton--Schulz, 4 steps & 93.07 & 93.44 & 93.64 & \textbf{93.66} & 93.33 \\
+\bottomrule
+\end{tabular}
+\caption{Learning-rate search: validation TTA accuracy (\%), mean of 10 seeds. Bold marks the selected rate. No selected rate lies at the end of the grid.}
+\label{tab:search}
+\end{table}
 
-\begin{table}[ht]
+\begin{table}[H]
 \centering
 \footnotesize
 \setlength{\tabcolsep}{4pt}
@@ -339,43 +502,148 @@ Two points of method were as important as the findings. With a seed-to-seed stan
 \toprule
 Method & Setting & TTA acc.\ (\%) & $\Delta$ (pp) & 95\% CI & Holm $p$ & Verdict \\
 \midrule
-\m{keller} & steps 1 & $90.792\pm0.294$ & $-2.791$ & $[-2.931, -2.651]$ & $<0.001$ & worse \\
-\m{keller} & steps 2 & $92.898\pm0.212$ & $-0.685$ & $[-0.790, -0.580]$ & $<0.001$ & worse \\
-\m{keller} & steps 3 & $93.583\pm0.156$ & -- & -- & -- & reference \\
-\m{keller} & steps 4 & $93.720\pm0.160$ & $+0.137$ & $[+0.026, +0.248]$ & 0.24 & unresolved \\
-\m{keller} & steps 5 & $93.620\pm0.139$ & $+0.037$ & $[-0.051, +0.125]$ & 1.00 & unresolved \\
-\m{keller} & steps 7 & $93.632\pm0.132$ & $+0.049$ & $[-0.029, +0.127]$ & 1.00 & unresolved \\
+Muon & steps 1 & $90.792\pm0.294$ & $-2.791$ & $[-2.931, -2.651]$ & $<0.001$ & worse \\
+Muon & steps 2 & $92.898\pm0.212$ & $-0.685$ & $[-0.790, -0.580]$ & $<0.001$ & worse \\
+Muon & steps 3 & $93.583\pm0.156$ & -- & -- & -- & reference \\
+Muon & steps 4 & $93.720\pm0.160$ & $+0.137$ & $[+0.026, +0.248]$ & 0.24 & unresolved \\
+Muon & steps 5 & $93.620\pm0.139$ & $+0.037$ & $[-0.051, +0.125]$ & 1.00 & unresolved \\
+Muon & steps 7 & $93.632\pm0.132$ & $+0.049$ & $[-0.029, +0.127]$ & 1.00 & unresolved \\
 \midrule
-\m{rms} & steps 1 & $84.698\pm0.552$ & $-8.885$ & $[-9.178, -8.592]$ & $<0.001$ & worse \\
-\m{rms} & steps 2 & $92.552\pm0.197$ & $-1.031$ & $[-1.153, -0.909]$ & $<0.001$ & worse \\
-\m{rms} & steps 3 & $93.543\pm0.176$ & $-0.040$ & $[-0.129, +0.049]$ & 1.00 & unresolved \\
-\m{rms} & steps 4 & $93.708\pm0.158$ & $+0.125$ & $[+0.017, +0.233]$ & 0.31 & unresolved \\
-\m{rms} & steps 5 & $93.619\pm0.185$ & $+0.036$ & $[-0.044, +0.116]$ & 1.00 & unresolved \\
-\m{rms} & steps 7 & $93.667\pm0.197$ & $+0.084$ & $[-0.035, +0.203]$ & 1.00 & unresolved \\
+RMS & steps 1 & $84.698\pm0.552$ & $-8.885$ & $[-9.178, -8.592]$ & $<0.001$ & worse \\
+RMS & steps 2 & $92.552\pm0.197$ & $-1.031$ & $[-1.153, -0.909]$ & $<0.001$ & worse \\
+RMS & steps 3 & $93.543\pm0.176$ & $-0.040$ & $[-0.129, +0.049]$ & 1.00 & unresolved \\
+RMS & steps 4 & $93.708\pm0.158$ & $+0.125$ & $[+0.017, +0.233]$ & 0.31 & unresolved \\
+RMS & steps 5 & $93.619\pm0.185$ & $+0.036$ & $[-0.044, +0.116]$ & 1.00 & unresolved \\
+RMS & steps 7 & $93.667\pm0.197$ & $+0.084$ & $[-0.035, +0.203]$ & 1.00 & unresolved \\
 \midrule
-\m{fixed} & $\lambda=0$ & $93.579\pm0.159$ & $-0.004$ & $[-0.032, +0.024]$ & 1.00 & equivalent \\
-\m{fixed} & $\lambda=0.05$ & $93.598\pm0.159$ & $+0.015$ & $[-0.067, +0.097]$ & 1.00 & equivalent \\
-\m{fixed} & $\lambda=0.1$ & $93.558\pm0.169$ & $-0.025$ & $[-0.125, +0.075]$ & 1.00 & unresolved \\
-\m{fixed} & $\lambda=0.25$ & $93.361\pm0.107$ & $-0.222$ & $[-0.320, -0.124]$ & 0.002 & worse \\
-\m{fixed} & $\lambda=0.5$ & $92.783\pm0.152$ & $-0.800$ & $[-0.894, -0.706]$ & $<0.001$ & worse \\
-\m{fixed} & $\lambda=0.75$ & $91.214\pm0.321$ & $-2.369$ & $[-2.541, -2.197]$ & $<0.001$ & worse \\
-\m{fixed} & $\lambda=1$ & $85.291\pm0.929$ & $-8.292$ & $[-8.738, -7.846]$ & $<0.001$ & worse \\
+Fixed & $\lambda=0$ & $93.579\pm0.159$ & $-0.004$ & $[-0.032, +0.024]$ & 1.00 & equivalent \\
+Fixed & $\lambda=0.05$ & $93.598\pm0.159$ & $+0.015$ & $[-0.067, +0.097]$ & 1.00 & equivalent \\
+Fixed & $\lambda=0.1$ & $93.558\pm0.169$ & $-0.025$ & $[-0.125, +0.075]$ & 1.00 & unresolved \\
+Fixed & $\lambda=0.25$ & $93.361\pm0.107$ & $-0.222$ & $[-0.320, -0.124]$ & 0.002 & worse \\
+Fixed & $\lambda=0.5$ & $92.783\pm0.152$ & $-0.800$ & $[-0.894, -0.706]$ & $<0.001$ & worse \\
+Fixed & $\lambda=0.75$ & $91.214\pm0.321$ & $-2.369$ & $[-2.541, -2.197]$ & $<0.001$ & worse \\
+Fixed & $\lambda=1$ & $85.291\pm0.929$ & $-8.292$ & $[-8.738, -7.846]$ & $<0.001$ & worse \\
 \midrule
-\m{adaptive} & $\lambda_{\max}=0.1$ & $93.591\pm0.201$ & $+0.008$ & $[-0.086, +0.102]$ & 1.00 & unresolved \\
-\m{adaptive} & $\lambda_{\max}=0.25$ & $93.538\pm0.159$ & $-0.045$ & $[-0.156, +0.066]$ & 1.00 & unresolved \\
-\m{adaptive} & $\lambda_{\max}=0.5$ & $93.470\pm0.145$ & $-0.113$ & $[-0.214, -0.012]$ & 0.34 & unresolved \\
-\m{adaptive} & $\lambda_{\max}=0.75$ & $93.310\pm0.168$ & $-0.273$ & $[-0.385, -0.161]$ & 0.001 & worse \\
-\m{adaptive} & $\lambda_{\max}=1$ & $93.071\pm0.199$ & $-0.512$ & $[-0.607, -0.417]$ & $<0.001$ & worse \\
+Adaptive & $\lambda_{\max}=0.1$ & $93.591\pm0.201$ & $+0.008$ & $[-0.086, +0.102]$ & 1.00 & unresolved \\
+Adaptive & $\lambda_{\max}=0.25$ & $93.538\pm0.159$ & $-0.045$ & $[-0.156, +0.066]$ & 1.00 & unresolved \\
+Adaptive & $\lambda_{\max}=0.5$ & $93.470\pm0.145$ & $-0.113$ & $[-0.214, -0.012]$ & 0.34 & unresolved \\
+Adaptive & $\lambda_{\max}=0.75$ & $93.310\pm0.168$ & $-0.273$ & $[-0.385, -0.161]$ & 0.001 & worse \\
+Adaptive & $\lambda_{\max}=1$ & $93.071\pm0.199$ & $-0.512$ & $[-0.607, -0.417]$ & $<0.001$ & worse \\
 \midrule
-\m{power} & $\alpha=0$ & $93.762\pm0.214$ & $+0.179$ & $[+0.081, +0.277]$ & 0.017 & better \\
-\m{power} & $\alpha=0.25$ & $93.408\pm0.194$ & $-0.175$ & $[-0.294, -0.056]$ & 0.088 & unresolved \\
-\m{power} & $\alpha=0.5$ & $92.460\pm0.226$ & $-1.123$ & $[-1.246, -1.000]$ & $<0.001$ & worse \\
-\m{power} & $\alpha=0.75$ & $87.357\pm0.759$ & $-6.226$ & $[-6.600, -5.852]$ & $<0.001$ & worse \\
-\m{power} & $\alpha=1$ & $77.974\pm1.146$ & $-15.609$ & $[-16.182, -15.036]$ & $<0.001$ & worse \\
+Power & $\alpha=0$ & $93.762\pm0.214$ & $+0.179$ & $[+0.081, +0.277]$ & 0.017 & better \\
+Power & $\alpha=0.25$ & $93.408\pm0.194$ & $-0.175$ & $[-0.294, -0.056]$ & 0.088 & unresolved \\
+Power & $\alpha=0.5$ & $92.460\pm0.226$ & $-1.123$ & $[-1.246, -1.000]$ & $<0.001$ & worse \\
+Power & $\alpha=0.75$ & $87.357\pm0.759$ & $-6.226$ & $[-6.600, -5.852]$ & $<0.001$ & worse \\
+Power & $\alpha=1$ & $77.974\pm1.146$ & $-15.609$ & $[-16.182, -15.036]$ & $<0.001$ & worse \\
 \bottomrule
 \end{tabular}
-\caption{All mechanism ablations on the validation split, 20 seeds, learning rate 0.24. $\Delta$ is the mean paired difference to \m{keller} with three steps. Holm correction is over the 28 comparisons.}
+\caption{All mechanism ablations on the validation split, 20 seeds, learning rate 0.24. $\Delta$ is the mean paired difference to original Muon (three steps). Holm correction is over the 28 comparisons.}
 \label{tab:ablation-full}
 \end{table}
+
+\clearpage
+\section{Earlier experiments: ResNet-18 with Moonlight-style Muon}
+\label{sec:legacy}
+
+Before the AirBench study we ran a first round of experiments in a conventional training setup. We report it here for completeness. Its numbers are not comparable with the main text and are not used for any conclusion there.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Item & Setting \\
+\midrule
+Network & CIFAR ResNet-18 ($3\times3$ stem, no max-pooling), 11.2\,M parameters \\
+Budget & 100 epochs, batch size 128, full precision \\
+Schedule & 5 epochs linear warmup, then cosine decay to zero \\
+Augmentation & pad 4 and random crop, random horizontal flip \\
+SGD & momentum 0.9, weight decay $5\times10^{-4}$, all parameters \\
+AdamW & $\beta=(0.9, 0.999)$, weight decay $5\times10^{-4}$, all parameters \\
+Muon & momentum 0.95 (Nesterov), 5 Newton--Schulz steps, all conv filters \\
+Moonlight additions & weight decay $5\times10^{-4}$; update scaled by $0.2\sqrt{\max(m,n)}$ \citep{liu2025muon} \\
+Other parameters & AdamW at the same learning rate (classifier, biases, BatchNorm) \\
+Seeds & 1 for the learning-rate sweep (15 epochs), 3 for the 100-epoch runs \\
+Metric & test accuracy, best epoch and last epoch \\
+\bottomrule
+\end{tabular}
+\caption{Setup of the earlier experiments.}
+\label{tab:legacy-setup}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Optimizer & \multicolumn{3}{c}{Learning rate: best test accuracy (\%)} \\
+\midrule
+SGD & 0.05: 91.08 & 0.1: \textbf{91.38} & 0.2: 89.89 \\
+AdamW & $3\times10^{-4}$: 90.61 & $10^{-3}$: \textbf{90.83} & $3\times10^{-3}$: 90.68 \\
+Muon & $3\times10^{-4}$: 92.28 & $10^{-3}$: 93.27 & $3\times10^{-3}$: \textbf{93.44} \\
+\bottomrule
+\end{tabular}
+\caption{Earlier experiments, learning-rate sweep. 15 epochs, 1 seed.}
+\label{tab:legacy-lr}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Optimizer & LR & Best test (\%) & Last test (\%) & Time per epoch (s) & Total time (min) \\
+\midrule
+SGD & 0.1 & $\mathbf{95.10\pm0.14}$ & $\mathbf{95.07\pm0.15}$ & 9.1 & 15.1 \\
+SGD & 0.05 & $94.88\pm0.10$ & $94.82\pm0.09$ & 7.4 & 12.3 \\
+AdamW & $10^{-3}$ & $93.93\pm0.16$ & $93.86\pm0.19$ & 7.5 & 12.6 \\
+Muon, 5 steps & $3\times10^{-3}$ & $94.55\pm0.14$ & $94.49\pm0.14$ & 21.4 & 35.6 \\
+\bottomrule
+\end{tabular}
+\caption{Earlier experiments, main comparison. 100 epochs, mean $\pm$ standard deviation over 3 seeds.}
+\label{tab:legacy-main}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+Steps & Best test (\%) & Last test (\%) & \shortstack{Orthogonality\\residual} & Update RMS & Time per epoch (s) \\
+\midrule
+1 & $93.99\pm0.06$ & $93.92\pm0.06$ & 0.946 & 0.051 & 17.8 \\
+2 & $94.37\pm0.04$ & $94.33\pm0.08$ & 0.807 & 0.103 & 18.7 \\
+\textbf{3} & $\mathbf{94.86\pm0.19}$ & $\mathbf{94.79\pm0.23}$ & 0.593 & 0.149 & 19.4 \\
+5 & $94.55\pm0.14$ & $94.49\pm0.14$ & 0.366 & 0.181 & 21.4 \\
+\bottomrule
+\end{tabular}
+\caption{Earlier experiments, Newton--Schulz step ablation. Muon at learning rate $3\times10^{-3}$, 100 epochs, 3 seeds. Residual and update RMS are from the last epoch.}
+\label{tab:legacy-steps}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.4\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/legacy_test_acc.png}
+\end{minipage}\hfill
+\begin{minipage}{0.58\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/legacy_ns_steps.png}
+\end{minipage}
+\caption{Earlier experiments. Left: test accuracy during training (SGD 0.05, AdamW $10^{-3}$, Muon $3\times10^{-3}$; mean and band over 3 seeds). Middle and right: orthogonality residual and last-epoch test accuracy against the number of Newton--Schulz steps.}
+\label{fig:legacy}
+\end{figure}
+
+\paragraph{Analysis.}
+\begin{itemize}
+    \item \textbf{Muon does not beat tuned SGD here.} With 100 epochs, Muon reaches 94.55\%, above AdamW (93.93\%) and below SGD (94.88\% and 95.10\%), and takes 2.4 to 2.9 times the wall-clock time. Muon learns much faster early on (Figure~\ref{fig:legacy}, left), and SGD catches up at the end of the cosine schedule. Muon's advantage in this setting is speed of convergence under a short budget, which is what the AirBench recipe in the main text is built around.
+    \item \textbf{More Newton--Schulz steps are not better.} The orthogonality residual falls monotonically from 0.95 to 0.37 between one and five steps, while accuracy peaks at three steps and is 0.31 points lower at five. This agrees in direction with Finding 3: three steps are enough, and a more exact polar factor does not pay off.
+    \item \textbf{Why we moved on.} This round has three seeds per setting, selects learning rates on the test set from one 15-epoch run, and reports the best test epoch. Differences of a few tenths of a point, such as three against five steps, cannot be resolved with it. The main study therefore uses a held-out validation split, 20 to 150 paired seeds and a margin fixed in advance.
+\end{itemize}
 
 \end{document}

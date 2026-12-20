@@ -1,0 +1,15 @@
+ M paper/iclr2026_submission/muon_cifar_report.pdf
+ M paper/iclr2026_submission/muon_cifar_report.tex
+?? paper/iclr2026_submission/figures/f1_spectrum.pdf
+?? paper/iclr2026_submission/figures/f2_no_orth.pdf
+?? paper/iclr2026_submission/figures/f2_orthogonality.pdf
+?? paper/iclr2026_submission/figures/f3_confirmation.pdf
+?? paper/iclr2026_submission/figures/f3_ns_steps.pdf
+?? paper/iclr2026_submission/figures/f3_tradeoff.pdf
+?? paper/iclr2026_submission/figures/f4_adaptive_mixing.pdf
+?? paper/iclr2026_submission/figures/f4_adaptive_weight.pdf
+?? paper/iclr2026_submission/figures/f4_fixed_mixing.pdf
+?? paper/iclr2026_submission/figures/f4_interventions.pdf
+?? scripts/airbench_f2.py
+?? scripts/slide_assets.py
+?? slides/
